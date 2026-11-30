@@ -1,6 +1,5 @@
 {% extends "base.html" %}
 {% block title %}Prueba en curso · Simulador PMP{% endblock %}
-{% block body_class %}exam-page{% endblock %}
 {% block head %}<script defer src="{{ url_for('static', filename='exam.js') }}"></script>{% endblock %}
 {% block content %}
   {% set answered_count = questions|selectattr("answered")|list|length %}
@@ -27,10 +26,11 @@
   <div class="exam-layout">
     <section class="panel question-panel">
       <div class="question-type-heading">
-        <p class="eyebrow">Formato del reactivo</p>
+        <p class="eyebrow">Formato de la pregunta</p>
         <span class="question-type-badge">{{ question_types[current.question_type][0] }}</span>
       </div>
-      <form method="post" action="{{ url_for('save_exam_answer', exam_id=exam.id) }}" id="answer-form">
+      <form method="post" action="{{ url_for('save_exam_answer', exam_id=exam.id) }}"
+            id="answer-form" data-current-answered="{{ 'true' if current.answered else 'false' }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="question_id" value="{{ current.id }}">
 
@@ -175,6 +175,9 @@
           {% endif %}
           <button class="button secondary" type="submit" name="action" value="save">Guardar para revisar</button>
         </div>
+        <p class="muted" data-autosave-status role="status" aria-live="polite"></p>
+        <button class="visually-hidden" type="submit" name="action" value="timeout" formnovalidate
+                data-timeout-exam tabindex="-1" aria-hidden="true">Guardar respuesta al agotarse el tiempo</button>
       </form>
       {% if current.question_type == "visual_based" %}
         <dialog class="image-zoom-dialog" data-image-zoom aria-label="Ampliar artefacto gráfico">

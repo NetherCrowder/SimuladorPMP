@@ -1,11 +1,11 @@
 {% extends "base.html" %}
-{% block title %}Configurar prueba · Simulador PMP{% endblock %}
+{% block title %}Prepara una Prueba o Simulacro · Simulador PMP{% endblock %}
 {% block head %}<script defer src="{{ url_for('static', filename='practice.js') }}"></script>{% endblock %}
 {% block content %}
   <section>
     <p class="eyebrow">Nueva prueba</p>
-    <h1>Configura tu prueba</h1>
-    <p class="muted">Cada pregunta dispone de 80 segundos.</p>
+    <h1>Prepara una Prueba o Simulacro</h1>
+    <p class="muted">Cada pregunta dispone de 69 segundos.</p>
     <form method="post" action="{{ url_for('start_exam') }}" id="practice-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <label>Tipo de prueba
@@ -38,9 +38,9 @@
         </label>
       </div>
       <fieldset class="panel filter-category" data-axis="performance" hidden disabled>
-        <legend>Dominios de desempeño (puedes seleccionar varios)</legend>
+        <legend>Dominio de desempeño (selección única)</legend>
         {% for key, label in performance_domains.items() %}
-          <label class="check-row"><input type="checkbox" name="category" value="{{ key }}" {% if selected.axis == "performance" and key in selected.values %}checked{% endif %}> {{ label }}</label>
+          <label class="check-row"><input type="radio" name="category" value="{{ key }}" {% if selected.axis == "performance" and key in selected.values %}checked{% endif %}> {{ label }}</label>
         {% endfor %}
       </fieldset>
       <fieldset class="panel filter-category" data-axis="eco" hidden disabled>

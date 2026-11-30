@@ -10,6 +10,7 @@ import threading
 import time
 from datetime import date, datetime, time as datetime_time, timedelta
 from functools import wraps
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import click
 import psycopg2
@@ -31,6 +32,9 @@ from markupsafe import Markup
 from conexion import connect_database, database_config_from_env
 from werkzeug.security import check_password_hash, generate_password_hash
 
+
+APP_TIMEZONE = ZoneInfo("America/Bogota")
+TIMEZONE_COOKIE = "simulador_timezone"
 
 PERFORMANCE_DOMAINS = {
     "governance": "Gobernanza (Governance)",
@@ -77,7 +81,7 @@ VALID_COMBINATIONS = tuple(
 )
 PRACTICE_LENGTHS = (15, 30)
 OFFICIAL_EXAM_LENGTHS = (60, 180)
-SECONDS_PER_QUESTION = 80
+SECONDS_PER_QUESTION = 69
 OFFICIAL_EXAM_DISTRIBUTIONS = {
     60: {
         ("people", "agile_hybrid"): 12,
@@ -160,7 +164,24 @@ def render_rich_option(value):
     return Markup(escaped)
 
 
-def local_date_range(value, description):
+def request_timezone():
+    timezone_name = request.cookies.get(TIMEZONE_COOKIE)
+    if not timezone_name:
+        return APP_TIMEZONE
+    try:
+        return ZoneInfo(timezone_name)
+    except (ValueError, ZoneInfoNotFoundError):
+        current_app.logger.warning(
+            "Ignoring invalid timezone cookie value: %r", timezone_name
+        )
+        return APP_TIMEZONE
+
+
+def format_local_datetime(timestamp, tzinfo=APP_TIMEZONE):
+    return datetime.fromtimestamp(timestamp, tzinfo).strftime("%Y-%m-%d %H:%M")
+
+
+def local_date_range(value, description, tzinfo=APP_TIMEZONE):
     if not value:
         return None
     try:
@@ -169,9 +190,11 @@ def local_date_range(value, description):
         abort(400, f"Fecha {description} no válida.")
     if selected_date.isoformat() != value:
         abort(400, f"Fecha {description} no válida.")
-    start = datetime.combine(selected_date, datetime_time.min).timestamp()
+    start = datetime.combine(
+        selected_date, datetime_time.min, tzinfo
+    ).timestamp()
     end = datetime.combine(
-        selected_date + timedelta(days=1), datetime_time.min
+        selected_date + timedelta(days=1), datetime_time.min, tzinfo
     ).timestamp()
     return start, end
 
@@ -221,7 +244,7 @@ def create_app(test_config=None, initialize_database=True):
 
     @app.template_filter("datetime")
     def format_datetime(timestamp):
-        return time.strftime("%Y-%m-%d %H:%M", time.localtime(timestamp))
+        return format_local_datetime(timestamp, request_timezone())
 
     @app.template_filter("rich_option")
     def rich_option_filter(value):
@@ -480,7 +503,9 @@ def create_app(test_config=None, initialize_database=True):
         if route is None or category_id not in route["categories"]:
             abort(404)
         selected_date = request.args.get("date", "").strip()
-        date_range = local_date_range(selected_date, "de búsqueda")
+        date_range = local_date_range(
+            selected_date, "de búsqueda", request_timezone()
+        )
         sort = request.args.get("sort", "newest")
         if sort not in {"newest", "oldest", "best", "worst"}:
             abort(400, "Orden de pruebas no válido.")
@@ -581,6 +606,21 @@ def create_app(test_config=None, initialize_database=True):
     @app.get("/practice")
     @login_required
     def practice_setup():
+        db = get_db()
+        active_exam = db.execute(
+            "SELECT id, user_id, status, expires_at FROM exams "
+            "WHERE user_id = %s AND status = 'active' "
+            "ORDER BY started_at DESC, id DESC LIMIT 1",
+            (g.user["id"],),
+        ).fetchone()
+        if active_exam is not None:
+            finalize_exam(
+                db,
+                active_exam,
+                expired=time.time() >= active_exam["expires_at"],
+            )
+            return redirect(url_for("exam_results", exam_id=active_exam["id"]))
+
         selected = {
             "axis": request.args.get("axis", ""),
             "values": request.args.getlist("category"),
@@ -765,8 +805,48 @@ def create_app(test_config=None, initialize_database=True):
         exam = owned_exam(db, exam_id)
         if exam["status"] != "active":
             return redirect(url_for("exam_results", exam_id=exam_id))
+        action = request.form.get("action")
+
+        def persist_current_response(question):
+            if not has_exam_response(question):
+                return False, None
+            try:
+                response = parse_exam_response(question)
+            except ValueError as error:
+                return False, error
+            store_exam_response(
+                db, exam_id, question["id"], g.user["id"], response
+            )
+            return True, None
+
         if time.time() >= exam["expires_at"]:
+            saved = False
+            save_error = None
+            if action in {"autosave", "timeout"}:
+                question_id = request.form.get("question_id", type=int)
+                question = db.execute(
+                    "SELECT q.id, q.options_json, q.question_type, q.content_json, "
+                    "q.correct_answer_json, eq.position "
+                    "FROM exam_questions eq JOIN questions q ON q.id = eq.question_id "
+                    "WHERE eq.exam_id = %s AND q.id = %s",
+                    (exam_id, question_id),
+                ).fetchone()
+                if question is None:
+                    abort(400, "La pregunta no pertenece a esta prueba.")
+                saved, save_error = persist_current_response(question)
+                db.commit()
             finalize_exam(db, exam, expired=True)
+            if action == "autosave":
+                if save_error is not None:
+                    return jsonify(
+                        saved=False,
+                        complete=False,
+                        expired=True,
+                        error=str(save_error),
+                    ), 422
+                return jsonify(saved=saved, complete=saved, expired=True)
+            if save_error is not None:
+                flash(str(save_error), "error")
             return redirect(url_for("exam_results", exam_id=exam_id))
 
         question_id = request.form.get("question_id", type=int)
@@ -780,7 +860,15 @@ def create_app(test_config=None, initialize_database=True):
         if question is None:
             abort(400, "La pregunta no pertenece a esta prueba.")
 
-        action = request.form.get("action")
+        if action == "autosave":
+            saved, save_error = persist_current_response(question)
+            if save_error is not None:
+                return jsonify(
+                    saved=False, complete=False, error=str(save_error)
+                ), 422
+            db.commit()
+            return jsonify(saved=saved, complete=saved)
+
         if action in {"answer", "next", "previous"}:
             response = None
             if action == "answer" or has_exam_response(question):
@@ -1175,8 +1263,11 @@ def create_app(test_config=None, initialize_database=True):
             abort(400, "Ruta de preguntas no válida.")
         date_from = request.args.get("date_from", "").strip()
         date_to = request.args.get("date_to", "").strip()
-        date_from_range = local_date_range(date_from, "inicial")
-        date_to_range = local_date_range(date_to, "final")
+        timezone_for_request = request_timezone()
+        date_from_range = local_date_range(
+            date_from, "inicial", timezone_for_request
+        )
+        date_to_range = local_date_range(date_to, "final", timezone_for_request)
         if (
             date_from_range
             and date_to_range
@@ -2756,7 +2847,7 @@ def validate_filters(db, selected):
         raise ValueError("Selecciona al menos una categoría del eje elegido.")
     if not set(categories).issubset(taxonomies[axis]):
         raise ValueError("Hay una categoría no válida para el eje seleccionado.")
-    if axis != "performance" and len(categories) != 1:
+    if len(categories) != 1:
         raise ValueError("Esta ruta permite seleccionar una sola categoría.")
     return {"axis": axis, "values": categories}
 

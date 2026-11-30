@@ -33,7 +33,10 @@ a:hover { color: var(--blue); }
   border-bottom: 1px solid var(--border);
 }
 
+.brand-group { display: flex; align-items: center; gap: 1rem; }
 .brand { color: var(--ink); font-size: 1.15rem; font-weight: 750; text-decoration: none; }
+.company-logo-link { display: flex; align-items: center; }
+.company-logo { display: block; width: min(10rem, 28vw); max-height: 3rem; object-fit: contain; }
 .site-header nav, .actions, .section-heading, .exam-topline { display: flex; align-items: center; gap: 1rem; }
 .site-header nav { flex-wrap: wrap; }
 .site-header nav a, .link-button { font-weight: 600; text-decoration: none; }
@@ -42,7 +45,10 @@ a:hover { color: var(--blue); }
 .link-button:hover { text-decoration: underline; }
 
 .page { width: min(1120px, calc(100% - 2rem)); min-height: calc(100vh - 140px); margin: 0 auto; padding: 2.5rem 0 3rem; }
-.site-footer { padding: 1rem; color: var(--muted); text-align: center; font-size: .9rem; }
+.site-footer { padding: 1.25rem 1rem; color: var(--muted); text-align: center; font-size: .9rem; }
+.site-footer-content { width: min(1120px, 100%); margin: 0 auto; }
+.site-footer p { margin: 0 auto .65rem; font-size: .75rem; line-height: 1.45; overflow-wrap: anywhere; }
+.site-footer p:last-child { margin-bottom: 0; font-weight: 700; }
 h1, h2, p { margin-top: 0; }
 h1 { margin-bottom: 1rem; font-size: clamp(1.8rem, 4vw, 2.6rem); line-height: 1.15; }
 h2 { font-size: 1.25rem; line-height: 1.3; }
@@ -262,48 +268,9 @@ fieldset legend { padding: 0 .4rem; font-size: 1.05rem; font-weight: 750; }
 .explanation { padding: .9rem; border-left: 4px solid var(--blue); background: #f2f7fb; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
-body.exam-page {
-  color-scheme: dark;
-  --ink: #e2e8f0;
-  --muted: #94a3b8;
-  --blue: #3b82f6;
-  --blue-dark: #60a5fa;
-  --border: #334155;
-  --surface: #1e293b;
-  --background: #0f172a;
-  --green: #34d399;
-  --red: #f87171;
-}
-body.exam-page .site-header { background: #1e293b; border-color: #334155; }
-body.exam-page .brand, body.exam-page .site-header nav a { color: #e2e8f0; }
-body.exam-page .site-header nav a:hover, body.exam-page .link-button { color: #93c5fd; }
-body.exam-page .panel, body.exam-page .timer { background: #1e293b; border-color: #334155; }
-body.exam-page input:not([type="checkbox"]):not([type="radio"]),
-body.exam-page select, body.exam-page textarea {
-  border-color: #475569;
-  background: #0f172a;
-  color: #e2e8f0;
-}
-body.exam-page .button.secondary { border-color: #475569; background: #334155; color: #e2e8f0; }
-body.exam-page .button.secondary:hover { background: #475569; }
-body.exam-page .answer-option { border-color: #334155; background: #172338; color: #e2e8f0; }
-body.exam-page .answer-option:has(input:checked) { border-color: #3b82f6; background: #172554; }
-body.exam-page .case-scenario { border-color: #475569; background: #111c2d; }
-body.exam-page .case-scenario h2 { background: #111c2d; }
-body.exam-page .question-type-badge { border-color: #1d4ed8; background: #172554; color: #bfdbfe; }
-body.exam-page .exam-progress-label strong { color: #e2e8f0; }
-body.exam-page .exam-progress-track { background: #334155; }
-body.exam-page .question-number { border-color: #475569; background: #172338; color: #e2e8f0; }
-body.exam-page .question-number.answered { border-color: #166534; background: #123327; }
-body.exam-page .question-number.saved { border-color: #854d0e; background: #3b2b11; }
-body.exam-page .question-number.current { outline-color: #60a5fa; }
-body.exam-page .question-status-legend i { border-color: #475569; background: #172338; }
-body.exam-page .question-status-legend i.answered { border-color: #166534; background: #123327; }
-body.exam-page .question-status-legend i.saved { border-color: #854d0e; background: #3b2b11; }
 @media (max-width: 600px) {
   .review-option { grid-template-columns: minmax(0, 1fr); gap: .25rem .4rem; }
 }
-body.exam-page .site-footer { color: #94a3b8; }
 
 @media (max-width: 760px) {
   .site-header { align-items: flex-start; flex-direction: column; padding: 1rem; }

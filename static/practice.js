@@ -1,4 +1,8 @@
 (() => {
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) window.location.reload();
+  });
+
   const form = document.getElementById("practice-form");
   const warning = document.getElementById("combination-warning");
   const availability = document.getElementById("availability-status");

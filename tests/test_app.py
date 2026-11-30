@@ -5,6 +5,7 @@ import time
 import unittest
 import uuid
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from unittest.mock import Mock, patch
 from urllib.parse import urlencode, urlsplit
 
@@ -14,15 +15,18 @@ from psycopg2 import sql
 from psycopg2.extras import RealDictCursor
 from psycopg2.extensions import parse_dsn
 from app import (
+    APP_TIMEZONE,
     app as vercel_app,
     create_app,
     create_superuser_account,
     exam_response_is_correct,
     format_exam_answer,
+    format_local_datetime,
     format_pull_down_review_prompt,
     has_exam_response,
     get_db,
     init_db,
+    local_date_range,
     matching_questions,
     normalize_phone_number,
     parse_option_indexes,
@@ -31,6 +35,7 @@ from app import (
     question_form_values,
     question_interaction_config,
     render_rich_option,
+    request_timezone,
     validate_filters,
     count_matching_questions,
     OFFICIAL_EXAM_DISTRIBUTIONS,
@@ -47,6 +52,30 @@ from werkzeug.security import check_password_hash
 class DatabaseConfigurationTestCase(unittest.TestCase):
     def test_vercel_entrypoint_is_a_flask_application(self):
         self.assertIsInstance(vercel_app, Flask)
+
+    def test_timestamps_are_formatted_in_bogota_timezone(self):
+        timestamp = datetime(2026, 11, 30, 18, 0, tzinfo=timezone.utc).timestamp()
+
+        self.assertEqual(format_local_datetime(timestamp), "2026-11-30 13:00")
+
+    def test_date_filter_ranges_use_bogota_timezone(self):
+        start, end = local_date_range("2026-11-30", "inicial")
+
+        self.assertEqual(
+            start,
+            datetime(2026, 11, 30, 0, 0, tzinfo=APP_TIMEZONE).timestamp(),
+        )
+        self.assertEqual(
+            end,
+            datetime(2026, 12, 1, 0, 0, tzinfo=APP_TIMEZONE).timestamp(),
+        )
+
+    def test_request_timezone_uses_browser_timezone_cookie(self):
+        app = Flask(__name__)
+        with app.test_request_context(
+            "/", headers={"Cookie": "simulador_timezone=Asia/Tokyo"}
+        ):
+            self.assertEqual(request_timezone().key, "Asia/Tokyo")
 
     @patch("app.init_db")
     def test_serverless_app_initializes_database_on_first_request(self, init_db):
@@ -441,9 +470,9 @@ class QuestionTypeResponseTestCase(unittest.TestCase):
     def test_filter_validation_accepts_one_axis_and_rejects_mixed_axis_data(self):
         self.assertEqual(
             validate_filters(
-                None, {"axis": "performance", "values": ["governance", "scope"]}
+                None, {"axis": "performance", "values": ["governance"]}
             ),
-            {"axis": "performance", "values": ["governance", "scope"]},
+            {"axis": "performance", "values": ["governance"]},
         )
         self.assertEqual(
             validate_filters(None, {"axis": "eco", "values": ["people"]}),
@@ -459,6 +488,10 @@ class QuestionTypeResponseTestCase(unittest.TestCase):
             validate_filters(None, {"axis": "all", "values": ["people"]})
         with self.assertRaisesRegex(ValueError, "categoría no válida"):
             validate_filters(None, {"axis": "eco", "values": ["agile"]})
+        with self.assertRaisesRegex(ValueError, "seleccionar una sola"):
+            validate_filters(
+                None, {"axis": "performance", "values": ["governance", "scope"]}
+            )
         with self.assertRaisesRegex(ValueError, "seleccionar una sola"):
             validate_filters(None, {"axis": "eco", "values": ["people", "processes"]})
         with self.assertRaisesRegex(ValueError, "seleccionar una sola"):
@@ -1467,7 +1500,7 @@ class SimulatorTestCase(unittest.TestCase):
                 ).fetchone()["question_id"]
             self.assertEqual(exam["requested_count"], length)
             self.assertEqual(question_count, length)
-            self.assertEqual(exam["expires_at"] - exam["started_at"], length * 80)
+            self.assertEqual(exam["expires_at"] - exam["started_at"], length * 69)
             if mode == "official":
                 with self.connect() as db:
                     distributions = db.execute(
@@ -1506,7 +1539,7 @@ class SimulatorTestCase(unittest.TestCase):
             exam = db.execute(
                 "SELECT * FROM exams WHERE id = %s", (exam_id,)
             ).fetchone()
-            self.assertEqual(exam["expires_at"] - exam["started_at"], 30 * 80)
+            self.assertEqual(exam["expires_at"] - exam["started_at"], 30 * 69)
             self.assertEqual(
                 db.execute(
                     "SELECT COUNT(*) AS count FROM user_question_states"
@@ -1830,12 +1863,12 @@ class SimulatorTestCase(unittest.TestCase):
                 "SELECT prompt FROM questions WHERE id = %s",
                 (question_id,),
             ).fetchone()["prompt"]
-        answer_date = time.strftime(
-            "%Y-%m-%d", time.localtime(latest_answer_at)
-        )
-        exam_date = time.strftime(
-            "%Y-%m-%d", time.localtime(second_exam_started_at)
-        )
+        answer_date = datetime.fromtimestamp(
+            latest_answer_at, APP_TIMEZONE
+        ).strftime("%Y-%m-%d")
+        exam_date = datetime.fromtimestamp(
+            second_exam_started_at, APP_TIMEZONE
+        ).strftime("%Y-%m-%d")
         dated_history = self.client.get(
             f"/practice/history/performance/governance?date={exam_date}"
         )
@@ -1987,6 +2020,110 @@ class SimulatorTestCase(unittest.TestCase):
                 "SELECT status FROM exams WHERE id = %s", (exam_id,)
             ).fetchone()
         self.assertEqual(exam["status"], "expired")
+
+    def test_timeout_saves_the_current_answer_before_expiring_exam(self):
+        self.register()
+        self.add_questions(30)
+        started = self.client.post(
+            "/practice/start",
+            data={**self.selected_filters(), "length": "30"},
+        )
+        exam_id = int(urlsplit(started.headers["Location"]).path.rsplit("/", 1)[1])
+        with self.connect() as db:
+            question_id = db.execute(
+                "SELECT question_id FROM exam_questions "
+                "WHERE exam_id = %s AND position = 1",
+                (exam_id,),
+            ).fetchone()["question_id"]
+            db.execute("UPDATE exams SET expires_at = 0 WHERE id = %s", (exam_id,))
+
+        response = self.client.post(
+            f"/exams/{exam_id}/answer",
+            data={
+                "action": "timeout",
+                "question_id": question_id,
+                "selected_option": "1",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        with self.connect() as db:
+            exam = db.execute(
+                "SELECT status FROM exams WHERE id = %s", (exam_id,)
+            ).fetchone()
+            answer = db.execute(
+                "SELECT response_json FROM exam_answers "
+                "WHERE exam_id = %s AND question_id = %s",
+                (exam_id, question_id),
+            ).fetchone()
+            state = db.execute(
+                "SELECT pending FROM user_question_states "
+                "WHERE question_id = %s",
+                (question_id,),
+            ).fetchone()
+        self.assertEqual(exam["status"], "expired")
+        self.assertEqual(json.loads(answer["response_json"]), 1)
+        self.assertEqual(state["pending"], 0)
+
+    def test_autosave_persists_answer_without_advancing_the_exam(self):
+        self.register()
+        self.add_questions(30)
+        started = self.client.post(
+            "/practice/start",
+            data={**self.selected_filters(), "length": "30"},
+        )
+        exam_id = int(urlsplit(started.headers["Location"]).path.rsplit("/", 1)[1])
+        with self.connect() as db:
+            question_id = db.execute(
+                "SELECT question_id FROM exam_questions "
+                "WHERE exam_id = %s AND position = 1",
+                (exam_id,),
+            ).fetchone()["question_id"]
+
+        response = self.client.post(
+            f"/exams/{exam_id}/answer",
+            data={
+                "action": "autosave",
+                "question_id": question_id,
+                "selected_option": "1",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json(), {"saved": True, "complete": True})
+        with self.connect() as db:
+            exam = db.execute(
+                "SELECT status FROM exams WHERE id = %s", (exam_id,)
+            ).fetchone()
+            answer = db.execute(
+                "SELECT response_json FROM exam_answers "
+                "WHERE exam_id = %s AND question_id = %s",
+                (exam_id, question_id),
+            ).fetchone()
+        self.assertEqual(exam["status"], "active")
+        self.assertEqual(json.loads(answer["response_json"]), 1)
+
+    def test_returning_to_practice_setup_finishes_the_active_exam(self):
+        self.register()
+        self.add_questions(30)
+        started = self.client.post(
+            "/practice/start",
+            data={**self.selected_filters(), "length": "30"},
+        )
+        exam_id = int(urlsplit(started.headers["Location"]).path.rsplit("/", 1)[1])
+
+        response = self.client.get("/practice")
+
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(
+            response.headers["Location"].endswith(f"/exams/{exam_id}/results")
+        )
+        with self.connect() as db:
+            exam = db.execute(
+                "SELECT status, ended_at FROM exams WHERE id = %s", (exam_id,)
+            ).fetchone()
+        self.assertEqual(exam["status"], "completed")
+        self.assertIsNotNone(exam["ended_at"])
 
     def test_exam_and_personal_bank_are_private_to_each_user(self):
         self.register()

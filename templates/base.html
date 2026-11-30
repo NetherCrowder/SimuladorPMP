@@ -5,18 +5,27 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Simulador PMP{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script defer src="{{ url_for('static', filename='timezone.js') }}"></script>
   {% block head %}{% endblock %}
 </head>
-<body class="{% block body_class %}{% endblock %}">
+<body class="{% block body_class %}{% endblock %}" data-request-method="{{ request.method }}">
   <header class="site-header">
-    <span class="brand">Simulador PMP</span>
+    <div class="brand-group">
+      <a class="company-logo-link" href="https://bootcamp-el-acelerador-pm.netlify.app/"
+         target="_blank" rel="noopener noreferrer" aria-label="Visitar ALTUS, Escuela Online">
+        <img class="company-logo"
+             src="{{ url_for('static', filename='images/logo-altus-escuela-online.png') }}"
+             alt="ALTUS, Escuela Online">
+      </a>
+      <span class="brand">Simulador PMP</span>
+    </div>
     <nav aria-label="Navegación principal">
       {% if g.user is defined and g.user %}
         {% if g.user.account_role in ["owner", "admin"] %}
           <a href="{{ url_for('admin_dashboard') }}">Administración</a>
         {% else %}
           <a href="{{ url_for('dashboard') }}">Inicio</a>
-          <a href="{{ url_for('personal_bank') }}">Mi banco</a>
+          <a href="{{ url_for('personal_bank') }}">Mis preguntas</a>
         {% endif %}
         <form method="post" action="{{ url_for('logout') }}" class="inline-form">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -40,6 +49,12 @@
     {% endwith %}
     {% block content %}{% endblock %}
   </main>
-  <footer class="site-footer">Simulador PMP</footer>
+  <footer class="site-footer">
+    <div class="site-footer-content">
+      <p>PROJECT MANAGEMENT INSTITUTE, A GUIDE TO THE PROJECT MANAGEMENT BODY OF KNOWLEDGE, PMBOK® GUIDE – EIGHTH EDITION, PROJECT MANAGEMENT INSTITUTE, INC. PMP, PMBOK, PMI, CAPM, ATP (AUTHORIZED TRAINING PARTNER) Y EL LOGO DE ATP SON MARCAS REGISTRADAS DEL PROJECT MANAGEMENT INSTITUTE, INC. Y NO SON PATROCINADORES DE ESTA CAPACITACIÓN.</p>
+      <p>“La Ruta a tu Certificación Profesional en Proyectos” ES UNA INICIATIVA DE ALTUS©, LA ESCUELA ONLINE DE ALTUS© Y DE RALF BÜHL©</p>
+      <p>COPYRIGHTS ©2026 | TÉRMINOS &amp; CONDICIONES</p>
+    </div>
+  </footer>
 </body>
 </html>

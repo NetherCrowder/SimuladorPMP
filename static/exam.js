@@ -1,7 +1,108 @@
 (() => {
   const answerForm = document.getElementById("answer-form");
+  const timeoutSubmitter = answerForm?.querySelector("[data-timeout-exam]");
   const canNavigateWithPartialAnswer = (submitter) =>
-    ["save", "next", "previous", "finish"].includes(submitter?.value);
+    ["save", "next", "previous", "finish", "timeout"].includes(submitter?.value);
+  const autosaveStatus = answerForm?.querySelector("[data-autosave-status]");
+  let latestAutosave = 0;
+  let pendingAutosaves = 0;
+  let autosaveQueue = Promise.resolve();
+
+  const markCurrentQuestionAnswered = () => {
+    const progressTrack = document.querySelector(".exam-progress-track");
+    const progressLabel = document.querySelector(".exam-progress-label strong");
+    const currentQuestion = document.querySelector("[data-question-number].current");
+    if (answerForm.dataset.currentAnswered !== "true" && progressTrack && progressLabel) {
+      const currentCount = Number(progressTrack.getAttribute("aria-valuenow"));
+      const totalCount = Number(progressTrack.getAttribute("aria-valuemax"));
+      const answeredCount = Math.min(totalCount, currentCount + 1);
+      progressTrack.setAttribute("aria-valuenow", String(answeredCount));
+      progressTrack.querySelector("span").style.width = `${(answeredCount / totalCount) * 100}%`;
+      progressLabel.textContent = `${answeredCount} de ${totalCount} respondidas`;
+    }
+    answerForm.dataset.currentAnswered = "true";
+    if (currentQuestion) {
+      currentQuestion.dataset.questionStatus = "answered";
+      currentQuestion.classList.remove("saved");
+      currentQuestion.classList.add("answered");
+      currentQuestion.setAttribute(
+        "aria-label",
+        currentQuestion.getAttribute("aria-label").replace(
+          /, (sin responder|respondida|para revisar)$/,
+          ", respondida"
+        )
+      );
+    }
+    document.querySelector("[data-question-status-filter]")?.dispatchEvent(
+      new Event("change")
+    );
+  };
+
+  const autosaveAnswer = () => {
+    const requestId = ++latestAutosave;
+    const formData = new FormData(answerForm);
+    formData.set("action", "autosave");
+    pendingAutosaves += 1;
+    autosaveStatus.textContent = "Guardando respuesta…";
+    autosaveQueue = autosaveQueue.then(async () => {
+      let response;
+      let result;
+      try {
+        if (requestId !== latestAutosave) return;
+        response = await fetch(answerForm.getAttribute("action"), {
+          method: "POST",
+          body: formData,
+          keepalive: true,
+          credentials: "same-origin",
+          headers: {
+            Accept: "application/json",
+            "X-CSRFToken": formData.get("csrf_token")
+          }
+        });
+        if (response.redirected) {
+          throw new Error("La solicitud fue redirigida; verifica que tu sesión siga activa.");
+        }
+        if (!response.headers.get("content-type")?.includes("application/json")) {
+          throw new Error(
+            `El servidor respondió con HTTP ${response.status} en lugar de JSON.`
+          );
+        }
+        result = await response.json();
+      } catch (error) {
+        if (requestId === latestAutosave) {
+          console.error("Error en el guardado automático:", error);
+          const message = error instanceof Error ? error.message : String(error);
+          autosaveStatus.textContent = message.includes("HTTP") ||
+            message.includes("redirigida")
+            ? message
+            : "No se pudo conectar con el servidor para guardar la respuesta.";
+        }
+        return;
+      } finally {
+        pendingAutosaves -= 1;
+      }
+      if (requestId !== latestAutosave) return;
+      if (!response.ok) {
+        autosaveStatus.textContent =
+          result.error || `El servidor no pudo guardar la respuesta (HTTP ${response.status}).`;
+        return;
+      }
+      if (result.saved) {
+        try {
+          markCurrentQuestionAnswered();
+          autosaveStatus.textContent = "Respuesta guardada automáticamente.";
+        } catch (error) {
+          console.error("La respuesta se guardó, pero no se pudo actualizar la vista:", error);
+          autosaveStatus.textContent =
+            "La respuesta se guardó, pero no se pudo actualizar la vista.";
+        }
+      } else {
+        autosaveStatus.textContent = "Completa la respuesta para guardarla.";
+      }
+    });
+  };
+  answerForm?.addEventListener("change", autosaveAnswer);
+
   answerForm?.addEventListener("submit", (event) => {
     if (
       event.submitter?.matches("[data-finish-exam]") &&
@@ -275,6 +376,7 @@
       keyboardPoint = { x, y };
       hotspotInput.value = `${x.toFixed(3)},${y.toFixed(3)}`;
       showHotspotPoint(x, y);
+      hotspotInput.dispatchEvent(new Event("change", { bubbles: true }));
     };
     hotspotCanvas.addEventListener("click", (event) => {
       const matrix = hotspotCanvas.getScreenCTM();
@@ -336,6 +438,35 @@
     updateQuestionNavigation();
   }
 
+  let deferredSubmit = false;
+  answerForm?.addEventListener("submit", (event) => {
+    const submitter = event.submitter;
+    if (
+      event.defaultPrevented ||
+      pendingAutosaves === 0 ||
+      !["save", "next", "previous", "finish"].includes(submitter?.value)
+    ) {
+      return;
+    }
+    if (deferredSubmit) {
+      event.preventDefault();
+      return;
+    }
+    event.preventDefault();
+    deferredSubmit = true;
+    const submitAfterAutosaves = () => {
+      autosaveQueue.then(() => {
+        if (pendingAutosaves > 0) {
+          submitAfterAutosaves();
+          return;
+        }
+        deferredSubmit = false;
+        if (answerForm.isConnected) answerForm.requestSubmit(submitter);
+      });
+    };
+    submitAfterAutosaves();
+  });
+
   const timer = document.getElementById("timer");
   if (!timer) return;
   let remaining = Number.parseInt(timer.dataset.seconds, 10);
@@ -355,7 +486,7 @@
     render();
     if (remaining <= 0) {
       window.clearInterval(interval);
-      window.location.reload();
+      answerForm.requestSubmit(timeoutSubmitter);
     }
   }, 1000);
 })();
