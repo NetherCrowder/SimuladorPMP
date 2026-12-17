@@ -143,9 +143,10 @@ def persistent_secret(instance_path):
     if environment_secret:
         return environment_secret
     if os.environ.get("VERCEL"):
-        # No aborta la importación de Flask: /healthz informa que falta la clave.
-        # Las sesiones pueden rotar entre instancias mientras no se configure.
-        return secrets.token_hex(32)
+        raise RuntimeError(
+            "SIMULADOR_SECRET_KEY debe configurarse en Vercel para mantener "
+            "las sesiones entre instancias."
+        )
     secret_path = os.path.join(instance_path, ".secret_key")
     try:
         with open(secret_path, encoding="ascii") as secret_file:
@@ -251,55 +252,6 @@ def create_app(test_config=None, initialize_database=True):
     def rich_option_filter(value):
         return render_rich_option(value)
 
-    @app.get("/healthz")
-    def healthcheck():
-        # Comprueba secretos y PostgreSQL sin inicializar el esquema ni mostrar credenciales.
-        has_database_url = bool(
-            os.environ.get("DATABASE_URL")
-            or os.environ.get("POSTGRES_URL")
-            or os.environ.get("POSTGRES_URL_NON_POOLING")
-        )
-        has_secret = bool(os.environ.get("SIMULADOR_SECRET_KEY"))
-        if not has_database_url and not os.environ.get("VERCEL"):
-            has_database_url = all(
-                os.environ.get(name)
-                for name in ("DB_HOST", "DB_NAME", "DB_USER", "DB_PASSWORD", "DB_PORT")
-            )
-        if not has_secret:
-            return jsonify(
-                status="error",
-                database="not_checked",
-                secret="missing",
-                message="Configura SIMULADOR_SECRET_KEY en el despliegue.",
-            ), 503
-        if not has_database_url:
-            return jsonify(
-                status="error",
-                database="missing",
-                secret="configured",
-                message="Configura DATABASE_URL o POSTGRES_URL.",
-            ), 503
-        db = None
-        try:
-            db = connect_database(current_app.config["DATABASE_CONFIG"])
-            db.execute("SELECT 1").fetchone()
-            return jsonify(
-                status="ok",
-                database="connected",
-                secret="configured",
-            )
-        except (psycopg2.Error, RuntimeError, ValueError) as error:
-            current_app.logger.exception("Healthcheck PostgreSQL failed")
-            return jsonify(
-                status="error",
-                database="unreachable",
-                secret="configured",
-                message=f"PostgreSQL no respondió: {type(error).__name__}",
-            ), 503
-        finally:
-            if db is not None:
-                db.close()
-
     if initialize_database:
         with app.app_context():
             init_db()
@@ -308,8 +260,6 @@ def create_app(test_config=None, initialize_database=True):
 
         @app.before_request
         def initialize_database_on_first_request():
-            if request.path in {"/healthz", "/healthz/"}:
-                return
             if app.extensions.get("simulator_database_initialized"):
                 return
             with database_initialization_lock:

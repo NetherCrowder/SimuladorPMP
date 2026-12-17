@@ -152,44 +152,13 @@ class DatabaseConfigurationTestCase(unittest.TestCase):
 
     def test_vercel_requires_database_environment_configuration(self):
         with patch.dict(os.environ, {"VERCEL": "1"}, clear=True):
-            config = database_config_from_env()
-        self.assertEqual(config, {})
+            with self.assertRaisesRegex(RuntimeError, "DATABASE_URL o POSTGRES_URL"):
+                database_config_from_env()
 
     def test_vercel_requires_a_persistent_session_secret(self):
         with patch.dict(os.environ, {"VERCEL": "1"}, clear=True):
-            app = create_app(initialize_database=False)
-            response = app.test_client().get("/healthz")
-        self.assertEqual(response.status_code, 503)
-        self.assertEqual(response.get_json()["secret"], "missing")
-
-    @patch("app.connect_database")
-    def test_healthcheck_reports_database_connection(self, connect_database):
-        connection = Mock()
-        connection.execute.return_value.fetchone.return_value = {"?column?": 1}
-        connect_database.return_value = connection
-        with patch.dict(
-            os.environ,
-            {
-                "SIMULADOR_SECRET_KEY": "test-secret",
-                "DATABASE_URL": "postgresql://owner:secret@db.example.test/pmp",
-            },
-            clear=True,
-        ):
-            app = create_app(
-                {
-                    "DATABASE_CONFIG": {
-                        "url": "postgresql://owner:secret@db.example.test/pmp"
-                    },
-                    "SECRET_KEY": "test-secret",
-                    "TESTING": True,
-                },
-                initialize_database=False,
-            )
-            response = app.test_client().get("/healthz")
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.get_json()["status"], "ok")
-        connection.close.assert_called_once_with()
+            with self.assertRaisesRegex(RuntimeError, "SIMULADOR_SECRET_KEY"):
+                create_app(initialize_database=False)
 
     def test_owner_setup_url_requires_remote_host_and_tls(self):
         settings = validate_database_url(

@@ -19,8 +19,6 @@ El servicio gratuito de Render puede entrar en reposo y tardar en responder al p
 
 Si despliegas en Vercel, configura `DATABASE_URL` (o `POSTGRES_URL`, con el valor de conexión de Neon) y `SIMULADOR_SECRET_KEY` en **Project Settings → Environment Variables** para el entorno **Production**; después, vuelve a desplegar. Usa el mismo valor secreto en todas las instancias: Vercel no comparte archivos temporales entre ellas. La aplicación no iniciará en Vercel si falta esta variable, porque una clave temporal puede invalidar las sesiones y los tokens CSRF. Vercel reconoce la instancia Flask `app` exportada por `app.py`; la base se inicializa en la primera solicitud. Para crear la cuenta Owner desde tu equipo, sigue la sección **Crear Owner de forma segura desde el entorno local**.
 
-Después del despliegue consulta `/healthz`. Esta ruta devuelve el estado de la clave secreta y PostgreSQL sin revelar credenciales. Si responde `503`, abre los logs de Vercel y verifica primero `SIMULADOR_SECRET_KEY`, después `DATABASE_URL` o `POSTGRES_URL`.
-
 `DATABASE_URL` es opcional; si no está definida, la aplicación conserva la configuración local mediante `DB_HOST`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` y `DB_PORT`.
 
 ## Crear la base y ejecutar la aplicación
