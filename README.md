@@ -1,5 +1,7 @@
 # Simulador PMP
 
+Consulta la [guía técnica y operativa](docs/PROJECT_GUIDE.md) para conocer la arquitectura, instalación, creación del Owner, base de datos, roles, preguntas, pruebas, despliegue y mantenimiento.
+
 Prototipo de práctica de exámenes con Python, Flask y PostgreSQL. La aplicación requiere una conexión a PostgreSQL; no crea ni usa una base de datos local.
 
 ## Despliegue en internet
@@ -57,7 +59,16 @@ Después de configurar PostgreSQL y crear el esquema, crea la cuenta inicial Own
 python -m flask --app app create-owner
 ```
 
-La contraseña se oculta mientras se escribe. No hay credenciales Owner predeterminadas. El Owner y los Administradores acceden al panel desde **Administración**. Ambos pueden consultar y activar/desactivar usuarios, crear/editar preguntas manuales y automáticas y aprobar/rechazar las automáticas. Solo el Owner puede crear, desactivar o eliminar Administradores.
+La contraseña se oculta mientras se escribe. No hay credenciales Owner predeterminadas. El Owner y los Administradores acceden al panel desde **Administración**. Ambos pueden crear estudiantes, consultar y activar/desactivar sus cuentas, revisar sus pruebas y rendimientos, crear/editar preguntas manuales, importar preguntas automáticas y aprobar/rechazar las automáticas. Solo el Owner puede crear, desactivar o eliminar Administradores. El registro público está deshabilitado: toda cuenta de estudiante debe crearse desde **Administración → Estudiantes y rendimiento**.
+
+La página **Bancos de preguntas** permite cargar muchas preguntas automáticas desde un archivo JSON o XLSX. Cada banco muestra 10 preguntas por página, conserva el orden de ingreso de la más reciente a la más antigua y ofrece filtros por texto, tipo, estado, ruta y tema. Las preguntas importadas solo pueden ser `multiple_choice` o `multiple_responses`; cada registro requiere `prompt`, `question_type`, `options`, `correct_answers`, `explanation`, `performance_domain`, `eco_domain` y `methodology`. El JSON puede ser una lista o un objeto con la clave `questions`. En XLSX, la primera fila contiene esos encabezados y cada fila siguiente representa una pregunta; las opciones y respuestas pueden escribirse como JSON o separarse con `|`. Todas las filas se validan antes de guardar; las preguntas importadas quedan pendientes y desactivadas hasta que un administrador las apruebe.
+
+Puedes usar estas plantillas como base:
+
+- [Plantilla JSON](examples/question_import_template.json)
+- [Plantilla XLSX](examples/question_import_template.xlsx)
+
+Los índices de `correct_answers` comienzan en `1`. Para `multiple_responses`, usa entre dos y tres índices distintos. Los valores de `performance_domain`, `eco_domain` y `methodology` deben coincidir con los identificadores configurados en la aplicación.
 
 ### Alternativa: crear el Owner con SQL
 

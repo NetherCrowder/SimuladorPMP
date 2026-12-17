@@ -65,7 +65,7 @@
           {% for exam in performance_history %}
             <li class="performance-chart-item">
               <div class="performance-chart-track" aria-hidden="true">
-                <span class="performance-chart-bar" style="height: {{ exam.score }}%"></span>
+                <span class="performance-chart-bar" style="height: {{ exam.score }}%" data-score="{{ exam.score }}"></span>
               </div>
               <strong>{{ exam.score }}%</strong>
               <span class="performance-chart-date">{{ exam.started_at|datetime }}</span>

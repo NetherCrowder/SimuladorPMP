@@ -111,6 +111,25 @@ input:focus, select:focus, button:focus-visible, a:focus-visible { outline: 3px 
 .exam-list { margin: 0; padding: 0; list-style: none; }
 .exam-list li { display: flex; justify-content: space-between; gap: 1rem; padding: .9rem 0; border-top: 1px solid var(--border); }
 .admin-nav { display: flex; flex-wrap: wrap; gap: .75rem; margin: 1.5rem 0; }
+/* Organiza el formulario administrativo de estudiantes en columnas responsivas. */
+.student-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 1rem; }
+.student-form-grid label { margin-bottom: .75rem; }
+.student-filters { display: grid; grid-template-columns: minmax(15rem, 2fr) repeat(2, minmax(12rem, 1fr)); align-items: end; gap: 1rem; margin-bottom: 1.5rem; }
+.student-filters label { margin: 0; }
+.student-filters .actions { margin: 0; }
+.student-dialog { width: min(760px, calc(100% - 2rem)); max-height: 90vh; padding: 1.5rem; border: 1px solid var(--border); border-radius: .85rem; background: var(--surface); color: var(--ink); }
+.student-dialog::backdrop { background: #101a2acc; }
+.import-dialog { width: min(760px, calc(100% - 2rem)); max-height: 90vh; padding: 1.5rem; border: 1px solid var(--border); border-radius: .85rem; background: var(--surface); color: var(--ink); }
+.import-dialog::backdrop { background: #101a2acc; }
+.administrator-dialog { width: min(760px, calc(100% - 2rem)); max-height: 90vh; padding: 1.5rem; border: 1px solid var(--border); border-radius: .85rem; background: var(--surface); color: var(--ink); }
+.administrator-dialog::backdrop { background: #101a2acc; }
+.student-dialog-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
+.student-dialog-heading h2 { margin-bottom: 0; }
+.route-performance-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
+.route-performance-card { min-width: 0; padding: 1rem; border: 1px solid var(--border); border-radius: .65rem; background: #f8fafc; }
+.route-performance-card ul { display: grid; gap: .85rem; margin: 0; padding: 0; list-style: none; }
+.route-performance-heading { display: flex; justify-content: space-between; gap: .75rem; }
+.route-performance-heading strong { flex: 0 0 auto; font-size: .85rem; }
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; text-align: left; }
 th, td { padding: .75rem; border-bottom: 1px solid var(--border); vertical-align: top; }
@@ -125,7 +144,7 @@ td form { margin: 0; }
 .admin-question-form .case-question[hidden] { display: none; }
 .admin-question-form .case-question > legend { color: var(--blue-dark); }
 .form-hint { margin: 0 0 .75rem; color: var(--muted); }
-.bank-tools { display: grid; grid-template-columns: minmax(15rem, 2fr) repeat(2, minmax(12rem, 1fr)); align-items: end; gap: 1rem; margin: 1rem 0 1.5rem; }
+.bank-tools { display: grid; grid-template-columns: repeat(3, minmax(12rem, 1fr)); align-items: end; gap: 1rem; margin: 1rem 0 1.5rem; }
 .bank-tools label { margin: 0; }
 .bank-tools [data-bank-results] { grid-column: 1 / -1; margin: 0; }
 .personal-bank-filters, .history-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); align-items: end; gap: 1rem; margin: 1rem 0 1.5rem; padding: 1rem; border: 1px solid var(--border); border-radius: .75rem; background: var(--surface); }
@@ -284,6 +303,9 @@ fieldset legend { padding: 0 .4rem; font-size: 1.05rem; font-weight: 750; }
   .stat-grid, .result-grid { grid-template-columns: 1fr; }
   .dashboard-columns { grid-template-columns: 1fr; }
   .page-heading, .exam-topline { align-items: flex-start; flex-direction: column; }
+  .student-form-grid,
+  .student-filters,
+  .route-performance-grid { grid-template-columns: 1fr; }
   .exam-clock { justify-items: start; }
   .bank-tools { grid-template-columns: 1fr; }
   .practice-history-layout { grid-template-columns: 1fr; }

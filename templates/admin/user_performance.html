@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block title %}Rendimiento de estudiante · Administración PMP{% endblock %}
+{% block content %}
+  {# Identifica al estudiante cuyo rendimiento se está consultando. #}
+  <div class="page-heading">
+    <div>
+      <p class="eyebrow">Rendimiento del estudiante</p>
+      <h1>{{ student.first_name }} {{ student.second_name or "" }} {{ student.first_surname }} {{ student.second_surname or "" }}</h1>
+      <p class="muted">{{ student.username }} · {{ student.email }}</p>
+    </div>
+  </div>
+  {# Resume las pruebas finalizadas y el promedio global. #}
+  <section class="stat-grid" aria-label="Resumen de rendimiento">
+    <div class="stat-card"><strong>{{ completed_count }}</strong><span>Pruebas finalizadas</span></div>
+    <div class="stat-card"><strong>{{ average_score if average_score is not none else "—" }}{% if average_score is not none %}%{% endif %}</strong><span>Promedio global</span></div>
+    <div class="stat-card"><strong>{{ total_exams }}</strong><span>Número de pruebas totales</span></div>
+  </section>
+  {# Agrupa el rendimiento acumulado por ruta y temática. #}
+  <section class="panel route-performance" aria-labelledby="route-performance-title">
+    <h2 id="route-performance-title">Rendimiento por ruta y temática</h2>
+    <p class="muted">Resultado acumulado en todas las pruebas finalizadas.</p>
+    <div class="route-performance-grid">
+      {% for route in route_performance.values() %}
+        <article class="route-performance-card">
+          <h3>{{ route.label }}</h3>
+          <ul>
+            {% for category in route.categories %}
+              <li>
+                <div class="route-performance-heading">
+                  <span>{{ category.label }}</span>
+                  <strong>
+                    {% if category.score is not none %}
+                      {{ category.score }}% · {{ category.correct }}/{{ category.total }}
+                    {% else %}
+                      Sin respuestas
+                    {% endif %}
+                  </strong>
+                </div>
+                <div class="metric-track" role="progressbar"
+                     aria-label="{{ route.label }} · {{ category.label }}"
+                     aria-valuemin="0" aria-valuemax="100"
+                     aria-valuenow="{{ category.score or 0 }}">
+                  <svg aria-hidden="true" width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">
+                    <rect width="{{ category.score or 0 }}" height="100" fill="currentColor"></rect>
+                  </svg>
+                  <i aria-hidden="true"></i>
+                </div>
+              </li>
+            {% endfor %}
+          </ul>
+        </article>
+      {% endfor %}
+    </div>
+  </section>
+  {# Lista únicamente las 12 pruebas más recientes de la página actual. #}
+  <section class="panel">
+    <h2>Últimas 12 pruebas</h2>
+    {% if exams %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Prueba</th><th>Fecha</th><th>Preguntas</th><th>Estado</th><th>Resultado</th><th>Acción</th></tr>
+          </thead>
+          <tbody>
+            {% for exam in exams %}
+              <tr>
+                <td>#{{ exam.id }}</td>
+                <td>{{ exam.started_at|datetime }}</td>
+                <td>{{ exam.requested_count }}</td>
+                <td>{{ "En curso" if exam.status == "active" else "Tiempo agotado" if exam.status == "expired" else "Finalizada" }}</td>
+                <td>{% if exam.status == "active" %}Pendiente{% else %}{{ exam.correct }}/{{ exam.total }} ({{ exam.score }}%){% endif %}</td>
+                <td>
+                  {% if exam.status != "active" %}
+                    <a class="button secondary" href="{{ url_for('admin_exam_results', user_id=student.id, exam_id=exam.id) }}">Ver resultados</a>
+                  {% else %}
+                    <span class="muted">Disponible al finalizar</span>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="muted">Este estudiante todavía no ha iniciado pruebas.</p>
+    {% endif %}
+    {# Permite navegar por bloques de 12 pruebas sin cargar el historial completo. #}
+    {% if total_pages > 1 %}
+      <nav class="history-pagination" aria-label="Paginación de pruebas">
+        {% if page > 1 %}
+          <a class="button secondary" href="{{ url_for('admin_user_performance', user_id=student.id, page=page - 1) }}">Anterior</a>
+        {% endif %}
+        <span>Página {{ page }} de {{ total_pages }}</span>
+        {% if page < total_pages %}
+          <a class="button secondary" href="{{ url_for('admin_user_performance', user_id=student.id, page=page + 1) }}">Siguiente</a>
+        {% endif %}
+      </nav>
+    {% endif %}
+  </section>
+  {# Permite volver al listado sin perder el contexto administrativo. #}
+  <div class="actions">
+    <a class="button secondary" href="{{ url_for('admin_users') }}">Volver a estudiantes</a>
+  </div>
+{% endblock %}
