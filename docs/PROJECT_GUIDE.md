@@ -318,6 +318,53 @@ Cada registro debe contener:
 
 Los índices comienzan en `1`. También se aceptan letras `A`, `B`, `C` o `D`.
 
+### Identificadores técnicos en inglés
+
+Los campos de clasificación deben recibir exactamente los identificadores indicados a continuación. No uses las etiquetas en español, nombres con mayúsculas, espacios ni variaciones como `Agile` o `Hybrid` por separado.
+
+#### `performance_domain`
+
+| Identificador | Nombre en español |
+| --- | --- |
+| `governance` | Gobernanza (Governance) |
+| `scope` | Alcance (Scope) |
+| `schedule` | Cronograma (Schedule) |
+| `finance` | Finanzas (Finance) |
+| `stakeholders` | Interesados (Stakeholders) |
+| `resources` | Recursos (Resources) |
+| `risk` | Riesgos (Risk) |
+
+#### `eco_domain`
+
+| Identificador | Nombre en español |
+| --- | --- |
+| `processes` | Procesos |
+| `people` | Personas |
+| `business_environment` | Entorno de Negocio |
+
+#### `methodology`
+
+| Identificador | Nombre en español |
+| --- | --- |
+| `predictive` | Predictivo |
+| `agile_hybrid` | Ágil/Híbrido |
+
+Los identificadores `agile` y `hybrid` no son válidos por separado. La aplicación agrupa ambos enfoques en `agile_hybrid`.
+
+#### `question_type`
+
+| Identificador | Tipo de reactivo |
+| --- | --- |
+| `case_set` | Case/Scenario Set |
+| `visual_based` | Visual-Based |
+| `multiple_choice` | Multiple Choice |
+| `multiple_responses` | Multiple Responses |
+| `drag_drop` | Drag and Drop |
+| `hotspot` | Hotspot |
+| `pull_down` | Pull-Down List |
+
+Para la importación masiva JSON/XLSX, `question_type` admite únicamente `multiple_choice` y `multiple_responses`. Los demás tipos requieren el formulario administrativo o una configuración JSON específica.
+
 ### JSON
 
 El archivo puede contener una lista directa:
@@ -521,6 +568,46 @@ La aplicación usa `America/Bogota` como zona predeterminada. El usuario puede e
 Los timestamps se almacenan como segundos Unix en columnas `DOUBLE PRECISION`.
 
 ## 19. Despliegue
+
+### Generar `SIMULADOR_SECRET_KEY`
+
+`SIMULADOR_SECRET_KEY` protege las sesiones y los tokens CSRF. Debe tener un valor estable y mantenerse igual entre los reinicios y las instancias del servicio. Para generar una clave desde PowerShell, ejecuta:
+
+```powershell
+python -c "import secrets; print(secrets.token_hex(32))"
+```
+
+Copia únicamente el valor mostrado, sin comillas ni espacios, y agréguelo al proveedor de despliegue:
+
+- En Render, abre **Environment** del servicio y crea o actualiza la variable `SIMULADOR_SECRET_KEY` con ese valor.
+- En Vercel, abre **Project Settings → Environment Variables**, crea `SIMULADOR_SECRET_KEY` y selecciona los entornos donde se desplegará la aplicación.
+- Después de modificar una variable de entorno, vuelve a desplegar el proyecto.
+
+No publiques la clave en el repositorio, en mensajes ni en archivos versionados.
+
+### Obtener `DATABASE_URL` desde Neon
+
+Neon no proporciona esta URL directamente al enlazar el proyecto por sí solo: debe copiarse manualmente desde la configuración de conexión de la base.
+
+1. Ingresa a Neon y abre el proyecto que contiene la base del simulador.
+2. Selecciona la rama y la base de datos que utilizará la aplicación.
+3. Abre la opción **Connect** o **Connection Details**.
+4. Selecciona una cadena de conexión compatible con PostgreSQL/Python, normalmente con formato `PostgreSQL`.
+5. Copia el valor completo de la URL de conexión. Debe ser una URL similar a:
+
+```text
+postgresql://USUARIO:CONTRASENA@HOST.neon.tech/NOMBRE_BASE?sslmode=require
+```
+
+La URL debe incluir el usuario y la contraseña de la conexión, el host de Neon, el nombre de la base y `sslmode=require`. El nombre de usuario puede aparecer como parte de la cadena o como otro campo en el panel de Neon; en ambos casos debe usarse el usuario creado para esa base.
+
+Agrega la URL copiada al proveedor de despliegue como la variable `DATABASE_URL`:
+
+- En Render, abre **Environment** del servicio, crea `DATABASE_URL`, pega la URL completa y guarda los cambios.
+- En Vercel, abre **Project Settings → Environment Variables**, crea `DATABASE_URL`, pega la URL completa y selecciona los entornos de despliegue.
+- Si Neon muestra también `POSTGRES_URL`, puedes usar ese nombre en Vercel o Render únicamente si el proveedor permite definir variables manualmente; la configuración aceptada por la aplicación es `DATABASE_URL` o `POSTGRES_URL`.
+
+No uses el host, usuario, contraseña o nombre de base por separado si vas a configurar `DATABASE_URL`: deben permanecer juntos en la URL completa. Después de guardar las variables, vuelve a desplegar y ejecuta `python -m flask --app app init-db` si necesitas inicializar el esquema antes de crear el Owner.
 
 ### Render
 
