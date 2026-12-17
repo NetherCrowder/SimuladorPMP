@@ -143,10 +143,9 @@ def persistent_secret(instance_path):
     if environment_secret:
         return environment_secret
     if os.environ.get("VERCEL"):
-        raise RuntimeError(
-            "SIMULADOR_SECRET_KEY debe configurarse en Vercel para mantener "
-            "las sesiones entre instancias."
-        )
+        # No aborta la importación de Flask: /healthz informa que falta la clave.
+        # Las sesiones pueden rotar entre instancias mientras no se configure.
+        return secrets.token_hex(32)
     secret_path = os.path.join(instance_path, ".secret_key")
     try:
         with open(secret_path, encoding="ascii") as secret_file:

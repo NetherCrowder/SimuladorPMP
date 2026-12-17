@@ -152,13 +152,15 @@ class DatabaseConfigurationTestCase(unittest.TestCase):
 
     def test_vercel_requires_database_environment_configuration(self):
         with patch.dict(os.environ, {"VERCEL": "1"}, clear=True):
-            with self.assertRaisesRegex(RuntimeError, "DATABASE_URL o POSTGRES_URL"):
-                database_config_from_env()
+            config = database_config_from_env()
+        self.assertEqual(config, {})
 
     def test_vercel_requires_a_persistent_session_secret(self):
         with patch.dict(os.environ, {"VERCEL": "1"}, clear=True):
-            with self.assertRaisesRegex(RuntimeError, "SIMULADOR_SECRET_KEY"):
-                create_app(initialize_database=False)
+            app = create_app(initialize_database=False)
+            response = app.test_client().get("/healthz")
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.get_json()["secret"], "missing")
 
     @patch("app.connect_database")
     def test_healthcheck_reports_database_connection(self, connect_database):

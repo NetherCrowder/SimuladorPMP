@@ -18,10 +18,8 @@ def database_config_from_env():
         return {"url": database_url}
 
     if os.environ.get("VERCEL"):
-        raise RuntimeError(
-            "Falta la configuración de PostgreSQL en Vercel. Define "
-            "DATABASE_URL o POSTGRES_URL con la URL de Neon."
-        )
+        # No aborta la importación de Flask; /healthz informa la variable ausente.
+        return {}
 
     return {
         "host": os.environ.get("DB_HOST", "localhost"),
