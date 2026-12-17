@@ -160,6 +160,35 @@ class DatabaseConfigurationTestCase(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "SIMULADOR_SECRET_KEY"):
                 create_app(initialize_database=False)
 
+    @patch("app.connect_database")
+    def test_healthcheck_reports_database_connection(self, connect_database):
+        connection = Mock()
+        connection.execute.return_value.fetchone.return_value = {"?column?": 1}
+        connect_database.return_value = connection
+        with patch.dict(
+            os.environ,
+            {
+                "SIMULADOR_SECRET_KEY": "test-secret",
+                "DATABASE_URL": "postgresql://owner:secret@db.example.test/pmp",
+            },
+            clear=True,
+        ):
+            app = create_app(
+                {
+                    "DATABASE_CONFIG": {
+                        "url": "postgresql://owner:secret@db.example.test/pmp"
+                    },
+                    "SECRET_KEY": "test-secret",
+                    "TESTING": True,
+                },
+                initialize_database=False,
+            )
+            response = app.test_client().get("/healthz")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["status"], "ok")
+        connection.close.assert_called_once_with()
+
     def test_owner_setup_url_requires_remote_host_and_tls(self):
         settings = validate_database_url(
             "postgresql://owner:secret@ep-example.neon.tech/pmp?sslmode=require"
