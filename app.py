@@ -309,6 +309,8 @@ def create_app(test_config=None, initialize_database=True):
 
         @app.before_request
         def initialize_database_on_first_request():
+            if request.path in {"/healthz", "/healthz/"}:
+                return
             if app.extensions.get("simulator_database_initialized"):
                 return
             with database_initialization_lock:

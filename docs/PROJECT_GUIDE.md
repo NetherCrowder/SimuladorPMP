@@ -545,6 +545,8 @@ Configura:
 - `DATABASE_URL` o `POSTGRES_URL`.
 - `SIMULADOR_SECRET_KEY`.
 
+El proyecto incluye `vercel.json` para enrutar todas las solicitudes hacia la aplicación Flask de `app.py`. Después de desplegar, consulta `/healthz`; el resultado debe mostrar `status: ok` y `database: connected`. Si aparece `secret: missing`, falta `SIMULADOR_SECRET_KEY`. Si aparece `database: missing`, falta la URL de PostgreSQL. Si aparece `database: unreachable`, revisa la URL, el TLS y los permisos de la base.
+
 La base se inicializa en la primera solicitud. El sistema de archivos temporal no debe usarse para almacenar imágenes permanentes.
 
 ## 20. Pruebas
