@@ -14,7 +14,7 @@
         </div>
         <div class="exam-progress-track" role="progressbar" aria-label="Preguntas respondidas"
              aria-valuemin="0" aria-valuemax="{{ exam.requested_count }}" aria-valuenow="{{ answered_count }}">
-          <span style="width: {{ (answered_count * 100 / exam.requested_count)|round(0) }}%"></span>
+          <progress value="{{ answered_count }}" max="{{ exam.requested_count }}">{{ answered_count }} de {{ exam.requested_count }}</progress>
         </div>
       </div>
     </div>

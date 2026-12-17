@@ -8,37 +8,60 @@
 
   <nav class="admin-nav" aria-label="Acciones de bancos">
     <a class="button" href="{{ url_for('new_admin_question', kind='manual') }}">Agregar pregunta manual</a>
-    <a class="button secondary" href="{{ url_for('new_admin_question', kind='automated') }}">Agregar pregunta automática</a>
+    <button class="button secondary" type="button" data-open-import-dialog>Cargar preguntas JSON/XLSX</button>
   </nav>
 
-  <section class="panel bank-tools" aria-label="Buscar y filtrar preguntas">
+  <form class="panel bank-tools" method="get" aria-label="Buscar y filtrar preguntas">
+    <script type="application/json" data-practice-routes>{{ practice_routes|tojson }}</script>
     <label>Buscar en el banco
-      <input type="search" data-bank-search placeholder="Busca por enunciado..." autocomplete="off">
+      <input type="search" name="search" value="{{ search }}" placeholder="Busca por enunciado..." autocomplete="off">
     </label>
     <label>Tipo de pregunta
-      <select data-bank-type>
+      <select name="type">
         <option value="">Todos los tipos</option>
         {% for key, details in question_types.items() %}
-          <option value="{{ key }}">{{ details[0] }}</option>
+          <option value="{{ key }}" {% if selected_type == key %}selected{% endif %}>{{ details[0] }}</option>
         {% endfor %}
       </select>
     </label>
     <label>Estado
-      <select data-bank-status>
+      <select name="status">
         <option value="">Todos los estados</option>
-        <option value="active">Activa</option>
-        <option value="inactive">Inactiva</option>
-        <option value="pending">Pendiente</option>
-        <option value="approved">Aprobada</option>
-        <option value="rejected">Rechazada</option>
+        <option value="active" {% if selected_status == "active" %}selected{% endif %}>Activa</option>
+        <option value="inactive" {% if selected_status == "inactive" %}selected{% endif %}>Inactiva</option>
+        <option value="pending" {% if selected_status == "pending" %}selected{% endif %}>Pendiente</option>
+        <option value="approved" {% if selected_status == "approved" %}selected{% endif %}>Aprobada</option>
+        <option value="rejected" {% if selected_status == "rejected" %}selected{% endif %}>Rechazada</option>
       </select>
     </label>
-    <p class="muted" data-bank-results aria-live="polite"></p>
-  </section>
+    <label>Ruta
+      <select name="route" id="bank-route-filter">
+        <option value="all" {% if selected_route == "all" %}selected{% endif %}>Todas las rutas</option>
+        {% for route_id, route in practice_routes.items() %}
+          <option value="{{ route_id }}" {% if selected_route == route_id %}selected{% endif %}>{{ route.label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Tema
+      <select name="category" id="bank-category-filter">
+        <option value="">Todos los temas</option>
+        {% if selected_route != "all" %}
+          {% for category_id, label in practice_routes[selected_route].categories.items() %}
+            <option value="{{ category_id }}" {% if selected_category == category_id %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        {% endif %}
+      </select>
+    </label>
+    <div class="actions">
+      <button class="button" type="submit">Aplicar filtros</button>
+      <a class="button secondary" href="{{ url_for('admin_questions') }}">Limpiar</a>
+    </div>
+    <p class="muted" data-bank-results aria-live="polite">{{ manual_count + automated_count }} preguntas encontradas</p>
+  </form>
 
   <section class="panel" data-bank-section="manual">
     <div class="section-heading">
-      <div><h2>Banco manual</h2><p class="muted">{{ manual|length }} preguntas</p></div>
+      <div><h2>Banco manual</h2><p class="muted">{{ manual_count }} preguntas totales</p></div>
     </div>
     {% if manual %}
       <div class="table-wrap"><table>
@@ -72,11 +95,22 @@
     {% else %}
       <p class="muted">El banco manual está vacío.</p>
     {% endif %}
+    {% if manual_total_pages > 1 %}
+      <nav class="history-pagination" aria-label="Paginación del banco manual">
+        {% if manual_page > 1 %}
+          <a class="button secondary" href="{{ url_for('admin_questions', search=search, type=selected_type, status=selected_status, route=selected_route, category=selected_category, manual_page=manual_page - 1, automated_page=automated_page) }}">Anterior</a>
+        {% endif %}
+        <span>Página {{ manual_page }} de {{ manual_total_pages }}</span>
+        {% if manual_page < manual_total_pages %}
+          <a class="button secondary" href="{{ url_for('admin_questions', search=search, type=selected_type, status=selected_status, route=selected_route, category=selected_category, manual_page=manual_page + 1, automated_page=automated_page) }}">Siguiente</a>
+        {% endif %}
+      </nav>
+    {% endif %}
   </section>
 
   <section class="panel" data-bank-section="automated">
     <div class="section-heading">
-      <div><h2>Banco automático</h2><p class="muted">{{ automated|length }} preguntas</p></div>
+      <div><h2>Banco automático</h2><p class="muted">{{ automated_count }} preguntas totales</p></div>
     </div>
     {% if automated %}
       <div class="table-wrap"><table>
@@ -88,19 +122,19 @@
               <td>{{ entry.question }}</td>
               <td>{{ question_types[question_type][0] }}</td>
               <td>{{ entry.added_at|datetime }}</td>
-              <td>{{ {"pending": "Pendiente", "approved": "Aprobada", "rejected": "Rechazada"}[entry.validation_status] }}</td>
-              <td>{{ "Sí" if entry.active else "No" }}</td>
-              <td class="actions">
+              <td data-validation-label>{{ {"pending": "Pendiente", "approved": "Aprobada", "rejected": "Rechazada"}[entry.validation_status] }}</td>
+              <td data-availability-label>{{ "Sí" if entry.active else "No" }}</td>
+              <td class="actions" data-validation-actions>
                 <a href="{{ url_for('edit_admin_question', kind='automated', bank_id=entry.id) }}">Editar</a>
                 {% if entry.validation_status != "approved" %}
-                  <form method="post" action="{{ url_for('set_admin_question_status', kind='automated', bank_id=entry.id) }}">
+                  <form class="validation-action-form" method="post" action="{{ url_for('set_admin_question_status', kind='automated', bank_id=entry.id) }}">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <input type="hidden" name="validation_status" value="approved">
                     <button class="link-button" type="submit">Aprobar</button>
                   </form>
                 {% endif %}
                 {% if entry.validation_status != "rejected" %}
-                  <form method="post" action="{{ url_for('set_admin_question_status', kind='automated', bank_id=entry.id) }}">
+                  <form class="validation-action-form" method="post" action="{{ url_for('set_admin_question_status', kind='automated', bank_id=entry.id) }}">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <input type="hidden" name="validation_status" value="rejected">
                     <button class="link-button" type="submit">Rechazar</button>
@@ -115,5 +149,37 @@
     {% else %}
       <p class="muted">El banco automático está vacío.</p>
     {% endif %}
+    {% if automated_total_pages > 1 %}
+      <nav class="history-pagination" aria-label="Paginación del banco automático">
+        {% if automated_page > 1 %}
+          <a class="button secondary" href="{{ url_for('admin_questions', search=search, type=selected_type, status=selected_status, route=selected_route, category=selected_category, manual_page=manual_page, automated_page=automated_page - 1) }}">Anterior</a>
+        {% endif %}
+        <span>Página {{ automated_page }} de {{ automated_total_pages }}</span>
+        {% if automated_page < automated_total_pages %}
+          <a class="button secondary" href="{{ url_for('admin_questions', search=search, type=selected_type, status=selected_status, route=selected_route, category=selected_category, manual_page=manual_page, automated_page=automated_page + 1) }}">Siguiente</a>
+        {% endif %}
+      </nav>
+    {% endif %}
   </section>
+
+  {# Permite cargar preguntas automáticas sin abandonar el listado. #}
+  <dialog class="import-dialog" data-import-dialog aria-labelledby="import-dialog-title">
+    <div class="student-dialog-heading">
+      <div>
+        <p class="eyebrow">Carga masiva</p>
+        <h2 id="import-dialog-title">Importar preguntas</h2>
+      </div>
+      <button class="button secondary" type="button" data-close-import-dialog>Cerrar</button>
+    </div>
+    <p class="muted">Solo se permiten Multiple Choice y Multiple Responses. Todas las filas se validan antes de guardar.</p>
+    <p class="form-hint">Campos: <code>prompt</code>, <code>question_type</code>, <code>options</code>, <code>correct_answers</code>, <code>explanation</code>, <code>performance_domain</code>, <code>eco_domain</code> y <code>methodology</code>.</p>
+    <p class="form-hint">JSON: lista de objetos o <code>{"questions":[...]}</code>. XLSX: una fila por pregunta y los campos como encabezados; usa JSON o <code>|</code> para opciones y respuestas.</p>
+    <form method="post" action="{{ url_for('import_automated_questions') }}" enctype="multipart/form-data">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Archivo JSON o XLSX
+        <input name="questions_file" type="file" accept=".json,.xlsx,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>
+      </label>
+      <button class="button" type="submit">Importar preguntas</button>
+    </form>
+  </dialog>
 {% endblock %}

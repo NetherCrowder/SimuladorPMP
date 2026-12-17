@@ -17,7 +17,9 @@
     <label>Tipo de pregunta
       <select name="question_type" id="question-type" required>
         {% for key, details in question_types.items() %}
-          <option value="{{ key }}" {% if (question.question_type if editing else request.form.get("question_type", "multiple_choice")) == key %}selected{% endif %}>{{ details[0] }}</option>
+          {% if kind == "manual" or key in ["multiple_choice", "multiple_responses"] %}
+            <option value="{{ key }}" {% if (question.question_type if editing else request.form.get("question_type", "multiple_choice")) == key %}selected{% endif %}>{{ details[0] }}</option>
+          {% endif %}
         {% endfor %}
       </select>
     </label>

@@ -32,10 +32,8 @@
                   <span>Sin preguntas</span>
                 {% endif %}
               </div>
-              <div class="metric-track" role="progressbar" aria-label="{{ metric.label }}"
-                   aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ metric.score or 0 }}">
-                <span style="width: {{ metric.score or 0 }}%"></span>
-                <i aria-hidden="true"></i>
+              <div class="metric-track">
+                <progress value="{{ metric.score or 0 }}" max="100" aria-label="{{ metric.label }}"></progress>
               </div>
             </div>
           {% endfor %}

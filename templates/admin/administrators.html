@@ -1,36 +1,11 @@
 {% extends "base.html" %}
+{% block head %}<script defer src="{{ url_for('static', filename='admin-administrators.js') }}"></script>{% endblock %}
 {% block title %}Administradores · Simulador PMP{% endblock %}
 {% block content %}
   <div class="page-heading">
     <div><p class="eyebrow">Owner</p><h1>Administradores</h1></div>
+    <button class="button" type="button" data-open-administrator-dialog>Crear administrador</button>
   </div>
-
-  <section class="form-card">
-    <h2>Crear administrador</h2>
-    <form method="post" action="{{ url_for('create_administrator') }}">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <label>Nombre de usuario<input name="username" minlength="3" maxlength="40" required></label>
-      <label>Primer nombre<input name="first_name" autocomplete="given-name" required></label>
-      <label>Segundo nombre<input name="second_name" autocomplete="additional-name"></label>
-      <label>Primer apellido<input name="first_surname" autocomplete="family-name" required></label>
-      <label>Segundo apellido<input name="second_surname"></label>
-      <label>Documento de ID<input name="document_id"></label>
-      <label>Teléfono principal (+ código de país)
-        <input name="primary_phone" type="tel" placeholder="+573001234567"
-               pattern="\+[1-9][0-9]{7,14}" autocomplete="tel" required>
-      </label>
-      <label>Teléfono secundario (opcional)
-        <input name="secondary_phone" type="tel" placeholder="+573001234567"
-               pattern="\+[1-9][0-9]{7,14}" autocomplete="tel">
-      </label>
-      <label>Correo electrónico<input name="email" type="email" required></label>
-      <label>Edad<input name="age" type="number" min="1" max="120"></label>
-      <label>ID empresarial<input name="business_id"></label>
-      <label>Contraseña (mínimo 10 caracteres)<input name="password" type="password" minlength="10" required></label>
-      <label>Confirmar contraseña<input name="confirmation" type="password" minlength="10" required></label>
-      <button class="button" type="submit">Crear administrador</button>
-    </form>
-  </section>
 
   <section class="panel">
     <h2>Cuentas de administrador</h2>
@@ -74,4 +49,40 @@
       <p class="muted">Todavía no hay administradores.</p>
     {% endif %}
   </section>
+
+  {# Mantiene el listado como vista principal y muestra el formulario en un diálogo. #}
+  <dialog class="administrator-dialog" data-administrator-dialog aria-labelledby="administrator-dialog-title">
+    <div class="student-dialog-heading">
+      <div>
+        <p class="eyebrow">Nueva cuenta</p>
+        <h2 id="administrator-dialog-title">Crear administrador</h2>
+      </div>
+      <button class="button secondary" type="button" data-close-administrator-dialog>Cerrar</button>
+    </div>
+    <form method="post" action="{{ url_for('create_administrator') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="student-form-grid">
+        <label>Nombre de usuario<input name="username" minlength="3" maxlength="40" required></label>
+        <label>Correo electrónico<input name="email" type="email" required></label>
+        <label>Primer nombre<input name="first_name" autocomplete="given-name" required></label>
+        <label>Segundo nombre<input name="second_name" autocomplete="additional-name"></label>
+        <label>Primer apellido<input name="first_surname" autocomplete="family-name" required></label>
+        <label>Segundo apellido<input name="second_surname"></label>
+        <label>Documento de ID<input name="document_id"></label>
+        <label>Teléfono principal (+ código de país)
+          <input name="primary_phone" type="tel" placeholder="+573001234567"
+                 pattern="\+[1-9][0-9]{7,14}" autocomplete="tel" required>
+        </label>
+        <label>Teléfono secundario (opcional)
+          <input name="secondary_phone" type="tel" placeholder="+573001234567"
+                 pattern="\+[1-9][0-9]{7,14}" autocomplete="tel">
+        </label>
+        <label>Edad<input name="age" type="number" min="1" max="120"></label>
+        <label>ID empresarial<input name="business_id"></label>
+        <label>Contraseña (mínimo 10 caracteres)<input name="password" type="password" minlength="10" required></label>
+        <label>Confirmar contraseña<input name="confirmation" type="password" minlength="10" required></label>
+      </div>
+      <button class="button" type="submit">Crear administrador</button>
+    </form>
+  </dialog>
 {% endblock %}

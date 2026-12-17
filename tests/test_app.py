@@ -4,6 +4,7 @@ import re
 import time
 import unittest
 import uuid
+from io import BytesIO
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from unittest.mock import Mock, patch
@@ -36,6 +37,11 @@ from app import (
     question_interaction_config,
     render_rich_option,
     request_timezone,
+    normalize_imported_automated_question,
+    parse_automated_questions_file,
+    student_matches_search,
+    summarize_user_performance,
+    summarize_student_exams,
     validate_filters,
     count_matching_questions,
     OFFICIAL_EXAM_DISTRIBUTIONS,
@@ -47,6 +53,7 @@ from app import (
 from conexion import connect_database, database_config_from_env
 from scripts.create_owner_secure import validate_database_url
 from werkzeug.security import check_password_hash
+from werkzeug.datastructures import FileStorage
 
 
 class DatabaseConfigurationTestCase(unittest.TestCase):
@@ -273,6 +280,7 @@ class DatabaseConfigurationTestCase(unittest.TestCase):
         self.assertIn("/admin/users", routes)
         self.assertIn("/admin/administrators", routes)
         self.assertIn("/admin/questions", routes)
+        self.assertIn("/admin/questions/import", routes)
         self.assertIn("/admin/users/<uuid:user_id>/status", routes)
         self.assertIn("/admin/administrators/<uuid:admin_id>/status", routes)
         self.assertIn("/admin/questions/<kind>/<int:bank_id>/edit", routes)
@@ -288,6 +296,171 @@ class DatabaseConfigurationTestCase(unittest.TestCase):
 
 
 class QuestionTypeResponseTestCase(unittest.TestCase):
+    def test_student_filters_match_name_username_document_and_performance(self):
+        student = {
+            "first_name": "Ana",
+            "second_name": "María",
+            "first_surname": "Pérez",
+            "second_surname": "López",
+            "username": "ana.perez",
+            "document_id": "CC-12345",
+            "average_score": 85,
+        }
+
+        self.assertTrue(student_matches_search(student, "maría", "name"))
+        self.assertTrue(student_matches_search(student, "ana.perez", "username"))
+        self.assertTrue(student_matches_search(student, "12345", "document"))
+        self.assertTrue(student_matches_search(student, "85%", "performance"))
+        self.assertFalse(student_matches_search(student, "90%", "performance"))
+
+    def test_student_performance_average_is_calculated_per_user(self):
+        rows = [
+            {
+                "id": 1,
+                "user_id": "user-a",
+                "requested_count": 15,
+                "status": "completed",
+                "started_at": 100,
+                "ended_at": 200,
+                "question_id": 10,
+                "question_type": "multiple_choice",
+                "options_json": '["Correcta", "Incorrecta"]',
+                "correct_answer_json": "0",
+                "correct_option": 0,
+                "response_json": "0",
+                "selected_option": 0,
+            },
+            {
+                "id": 2,
+                "user_id": "user-a",
+                "requested_count": 15,
+                "status": "completed",
+                "started_at": 100,
+                "ended_at": 200,
+                "question_id": 11,
+                "question_type": "multiple_choice",
+                "options_json": '["Correcta", "Incorrecta"]',
+                "correct_answer_json": "0",
+                "correct_option": 0,
+                "response_json": "1",
+                "selected_option": 1,
+            },
+            {
+                "id": 3,
+                "user_id": "user-b",
+                "requested_count": 15,
+                "status": "completed",
+                "started_at": 100,
+                "ended_at": 200,
+                "question_id": 12,
+                "question_type": "multiple_choice",
+                "options_json": '["Correcta", "Incorrecta"]',
+                "correct_answer_json": "0",
+                "correct_option": 0,
+                "response_json": "0",
+                "selected_option": 0,
+            },
+        ]
+
+        scores = summarize_user_performance(rows)
+
+        self.assertEqual(scores["user-a"], 50)
+        self.assertEqual(scores["user-b"], 100)
+
+    def test_automated_question_import_accepts_json_and_xlsx(self):
+        json_file = FileStorage(
+            stream=BytesIO(
+                json.dumps(
+                    {
+                        "questions": [
+                            {
+                                "prompt": "Pregunta JSON",
+                                "question_type": "multiple_choice",
+                                "options": ["A", "B", "C", "D"],
+                                "correct_answers": [2],
+                                "explanation": "La opción B es correcta.",
+                                "performance_domain": "governance",
+                                "eco_domain": "people",
+                                "methodology": "predictive",
+                            }
+                        ]
+                    }
+                ).encode(),
+            ),
+            filename="questions.json",
+        )
+        with open(
+            "examples/question_import_template.xlsx",
+            "rb",
+        ) as xlsx_stream:
+            xlsx_file = FileStorage(
+                stream=xlsx_stream,
+                filename="questions.xlsx",
+            )
+
+            json_questions = parse_automated_questions_file(json_file)
+            xlsx_questions = parse_automated_questions_file(xlsx_file)
+
+        self.assertEqual(json_questions[0]["correct_answer"], 1)
+        self.assertEqual(xlsx_questions[0]["correct_answer"], 1)
+        self.assertEqual(xlsx_questions[1]["correct_answer"], [0, 2])
+
+    def test_automated_question_import_rejects_other_types(self):
+        with self.assertRaisesRegex(ValueError, "solo se permiten"):
+            normalize_imported_automated_question(
+                {
+                    "prompt": "Pregunta visual",
+                    "question_type": "visual_based",
+                    "options": ["A", "B", "C", "D"],
+                    "correct_answers": [1],
+                    "explanation": "Explicación",
+                    "performance_domain": "governance",
+                    "eco_domain": "people",
+                    "methodology": "predictive",
+                },
+                1,
+            )
+
+    def test_student_exam_summary_requires_question_identifier(self):
+        # El resumen debe aceptar respuestas reales y pruebas sin preguntas.
+        rows = [
+            {
+                "id": 1,
+                "requested_count": 15,
+                "status": "completed",
+                "started_at": 100,
+                "ended_at": 200,
+                "question_id": 10,
+                "question_type": "multiple_choice",
+                "options_json": '["Correcta", "Incorrecta"]',
+                "correct_answer_json": "0",
+                "correct_option": 0,
+                "response_json": "0",
+                "selected_option": 0,
+            },
+            {
+                "id": 2,
+                "requested_count": 15,
+                "status": "completed",
+                "started_at": 50,
+                "ended_at": 100,
+                "question_id": None,
+                "question_type": None,
+                "options_json": None,
+                "correct_answer_json": None,
+                "correct_option": None,
+                "response_json": None,
+                "selected_option": None,
+            },
+        ]
+
+        summaries = summarize_student_exams(rows)
+
+        self.assertEqual(summaries[0]["correct"], 1)
+        self.assertEqual(summaries[0]["score"], 100)
+        self.assertEqual(summaries[1]["correct"], 0)
+        self.assertEqual(summaries[1]["score"], 0)
+
     def test_exam_response_detection_allows_skipping_empty_questions(self):
         app = Flask(__name__)
         question = {"question_type": "multiple_choice"}
@@ -984,25 +1157,6 @@ class SimulatorTestCase(unittest.TestCase):
         ) as connection:
             yield connection
 
-    def register(self):
-        return self.client.post(
-            "/register",
-            data={
-                "username": "student",
-                "first_name": "Ana",
-                "second_name": "María",
-                "first_surname": "Pérez",
-                "second_surname": "López",
-                "document_id": "CC-12345",
-                "primary_phone": "+573001234567",
-                "secondary_phone": "+573101234567",
-                "email": "student@example.com",
-                "password": "long-test-password",
-                "confirmation": "long-test-password",
-            },
-            follow_redirects=True,
-        )
-
     def add_privileged_account(self, role, username, email):
         with self.app.app_context():
             user_id = create_superuser_account(
@@ -1017,6 +1171,54 @@ class SimulatorTestCase(unittest.TestCase):
             )
             get_db().commit()
         return user_id
+
+    def create_student_as_admin(self, data):
+        # Inicia sesión como Administrador para probar el único flujo permitido.
+        if not hasattr(self, "administrator_email"):
+            self.add_privileged_account(
+                "Administrator",
+                "administrator",
+                "administrator@example.com",
+            )
+            self.administrator_email = "administrator@example.com"
+        self.client.post("/logout")
+        self.client.post(
+            "/login",
+            data={
+                "email": self.administrator_email,
+                "password": "long-test-password",
+            },
+        )
+        response = self.client.post("/admin/users", data=data)
+        self.client.post("/logout")
+        return response
+
+    def register(self):
+        # Crea el estudiante desde el panel administrativo y luego inicia su sesión.
+        response = self.create_student_as_admin(
+            {
+                "username": "student",
+                "first_name": "Ana",
+                "second_name": "María",
+                "first_surname": "Pérez",
+                "second_surname": "López",
+                "document_id": "CC-12345",
+                "primary_phone": "+573001234567",
+                "secondary_phone": "+573101234567",
+                "email": "student@example.com",
+                "password": "long-test-password",
+                "confirmation": "long-test-password",
+            }
+        )
+        self.assertEqual(response.status_code, 302)
+        return self.client.post(
+            "/login",
+            data={
+                "email": "student@example.com",
+                "password": "long-test-password",
+            },
+            follow_redirects=True,
+        )
 
     def add_questions(self, count):
         question_cells = [
@@ -1152,9 +1354,8 @@ class SimulatorTestCase(unittest.TestCase):
 
     def test_duplicate_account_is_rejected(self):
         self.register()
-        response = self.client.post(
-            "/register",
-            data={
+        response = self.create_student_as_admin(
+            {
                 "username": "another",
                 "first_name": "Ana",
                 "first_surname": "Pérez",
@@ -1162,15 +1363,19 @@ class SimulatorTestCase(unittest.TestCase):
                 "email": "STUDENT@example.com",
                 "password": "long-test-password",
                 "confirmation": "long-test-password",
-            },
+            }
         )
-        self.assertEqual(response.status_code, 400)
-        self.assertIn(b"ya est", response.data)
+        self.assertEqual(response.status_code, 302)
+        with self.connect() as db:
+            account_count = db.execute(
+                "SELECT COUNT(*) AS count FROM users "
+                "WHERE account_role = 'user'"
+            ).fetchone()["count"]
+        self.assertEqual(account_count, 1)
 
     def test_registration_requires_first_name_surname_and_primary_phone(self):
-        response = self.client.post(
-            "/register",
-            data={
+        response = self.create_student_as_admin(
+            {
                 "username": "incomplete",
                 "first_name": "Ana",
                 "first_surname": "",
@@ -1178,9 +1383,9 @@ class SimulatorTestCase(unittest.TestCase):
                 "email": "incomplete@example.com",
                 "password": "long-test-password",
                 "confirmation": "long-test-password",
-            },
+            }
         )
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.status_code, 302)
         with self.connect() as db:
             account_count = db.execute(
                 "SELECT COUNT(*) AS count FROM users"
@@ -1188,9 +1393,8 @@ class SimulatorTestCase(unittest.TestCase):
         self.assertEqual(account_count, 0)
 
     def test_registration_rejects_phone_without_country_code(self):
-        response = self.client.post(
-            "/register",
-            data={
+        response = self.create_student_as_admin(
+            {
                 "username": "badphone",
                 "first_name": "Ana",
                 "first_surname": "Pérez",
@@ -1198,10 +1402,9 @@ class SimulatorTestCase(unittest.TestCase):
                 "email": "badphone@example.com",
                 "password": "long-test-password",
                 "confirmation": "long-test-password",
-            },
+            }
         )
-        self.assertEqual(response.status_code, 400)
-        self.assertIn("código de país".encode(), response.data)
+        self.assertEqual(response.status_code, 302)
         with self.connect() as db:
             account_count = db.execute(
                 "SELECT COUNT(*) AS count FROM users"
@@ -1223,6 +1426,7 @@ class SimulatorTestCase(unittest.TestCase):
         self.assertEqual(question_count, 0)
 
     def test_admin_and_owner_panels_are_role_protected(self):
+        self.assertEqual(self.client.get("/register").status_code, 404)
         self.add_privileged_account(
             "Administrator", "administrator", "administrator@example.com"
         )
@@ -1239,6 +1443,33 @@ class SimulatorTestCase(unittest.TestCase):
         self.assertEqual(self.client.get("/admin").status_code, 200)
         self.assertEqual(self.client.get("/admin/users").status_code, 200)
         self.assertEqual(self.client.get("/admin/questions").status_code, 200)
+        self.assertEqual(
+            self.client.get("/admin/questions?route=performance").status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.get("/admin/questions?route=performance&category=governance").status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.get("/admin/questions?route=invalid").status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/admin/users",
+                data={
+                    "username": "student",
+                    "first_name": "Ana",
+                    "first_surname": "Pérez",
+                    "primary_phone": "+573001234567",
+                    "email": "student@example.com",
+                    "password": "long-test-password",
+                    "confirmation": "long-test-password",
+                },
+            ).status_code,
+            302,
+        )
         self.assertEqual(self.client.get("/admin/administrators").status_code, 403)
         self.assertEqual(
             self.client.post(
@@ -1264,6 +1495,93 @@ class SimulatorTestCase(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 302)
         self.assertEqual(self.client.get("/admin/administrators").status_code, 200)
+
+    def test_administrator_can_view_student_tests_and_performance(self):
+        self.register()
+        self.add_questions(30)
+        started = self.client.post(
+            "/practice/start",
+            data={**self.selected_filters(), "length": "30"},
+        )
+        exam_id = int(urlsplit(started.headers["Location"]).path.rsplit("/", 1)[1]
+        )
+        with self.connect() as db:
+            question_id = db.execute(
+                "SELECT question_id FROM exam_questions "
+                "WHERE exam_id = %s ORDER BY position LIMIT 1",
+                (exam_id,),
+            ).fetchone()["question_id"]
+            student_id = db.execute(
+                "SELECT id FROM users WHERE username = 'student'"
+            ).fetchone()["id"]
+        self.client.post(
+            f"/exams/{exam_id}/answer",
+            data={
+                "action": "finish",
+                "question_id": question_id,
+                "selected_option": "0",
+            },
+        )
+        with self.connect() as db:
+            # Agrega pruebas vacías para comprobar la paginación de 12 elementos.
+            for offset in range(1, 14):
+                db.execute(
+                    "INSERT INTO exams "
+                    "(user_id, requested_count, filters_json, started_at, "
+                    "expires_at, ended_at, status) "
+                    "VALUES (%s, 15, '{}', %s, %s, %s, 'completed')",
+                    (
+                        student_id,
+                        time.time() - offset * 100,
+                        time.time() + 1000,
+                        time.time() - offset * 100,
+                    ),
+                )
+
+        self.client.post("/logout")
+        self.client.post(
+            "/login",
+            data={
+                "email": self.administrator_email,
+                "password": "long-test-password",
+            },
+        )
+        performance = self.client.get(
+            f"/admin/users/{student_id}/performance"
+        )
+        self.assertEqual(performance.status_code, 200)
+        self.assertIn(b"Rendimiento del estudiante", performance.data)
+        self.assertIn(f"Prueba #{exam_id}".encode(), performance.data)
+        self.assertIn("Últimas 12 pruebas".encode(), performance.data)
+        self.assertIn(b"N\xc3\xbamero de pruebas totales", performance.data)
+        self.assertIn(b"Rendimiento por ruta y tem\xc3\xa1tica", performance.data)
+        self.assertIn(b"Dominios de desempe\xc3\xb1o", performance.data)
+        self.assertIn(b"Dominios ECO", performance.data)
+        self.assertIn(b"Enfoques de desarrollo", performance.data)
+        self.assertIn(b"P\xc3\xa1gina 1 de 2", performance.data)
+        second_page = self.client.get(
+            f"/admin/users/{student_id}/performance?page=2"
+        )
+        self.assertEqual(second_page.status_code, 200)
+        self.assertIn(b"P\xc3\xa1gina 2 de 2", second_page.data)
+        results = self.client.get(
+            f"/admin/users/{student_id}/exams/{exam_id}/results"
+        )
+        self.assertEqual(results.status_code, 200)
+        self.assertIn(b"Score global", results.data)
+
+        self.client.post("/logout")
+        self.client.post(
+            "/login",
+            data={
+                "email": "student@example.com",
+                "password": "long-test-password",
+            },
+        )
+        self.assertEqual(
+            self.client.get(f"/admin/users/{student_id}/performance").status_code,
+            403,
+        )
 
     def test_admin_can_create_edit_and_validate_bank_questions(self):
         self.add_privileged_account(
@@ -1399,11 +1717,18 @@ class SimulatorTestCase(unittest.TestCase):
         self.assertEqual(automated["status"], "inactive")
         self.assertEqual(automated["validation_status"], "pending")
 
-        response = self.client.post(
+        ajax_response = self.client.post(
             f"/admin/questions/automated/{automated['id']}/status",
             data={"validation_status": "approved"},
+            headers={
+                "Accept": "application/json",
+                "X-Requested-With": "XMLHttpRequest",
+            },
         )
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(ajax_response.status_code, 200)
+        self.assertIsNone(ajax_response.headers.get("Location"))
+        self.assertEqual(ajax_response.get_json()["validation"], "approved")
+        self.assertTrue(ajax_response.get_json()["available"])
         with self.connect() as db:
             approved = db.execute(
                 "SELECT b.status, b.validation_status, q.active "
@@ -1414,6 +1739,29 @@ class SimulatorTestCase(unittest.TestCase):
         self.assertEqual(approved["status"], "active")
         self.assertEqual(approved["validation_status"], "approved")
         self.assertEqual(approved["active"], 1)
+
+        rejected_response = self.client.post(
+            f"/admin/questions/automated/{automated['id']}/status",
+            data={"validation_status": "rejected"},
+            headers={
+                "Accept": "application/json",
+                "X-Requested-With": "XMLHttpRequest",
+            },
+        )
+        self.assertEqual(rejected_response.status_code, 200)
+        self.assertIsNone(rejected_response.headers.get("Location"))
+        self.assertEqual(rejected_response.get_json()["validation"], "rejected")
+        self.assertFalse(rejected_response.get_json()["available"])
+        with self.connect() as db:
+            rejected = db.execute(
+                "SELECT b.status, b.validation_status, q.active "
+                "FROM automated_question_bank b "
+                "JOIN questions q ON q.id = b.question_id WHERE b.id = %s",
+                (automated["id"],),
+            ).fetchone()
+        self.assertEqual(rejected["status"], "inactive")
+        self.assertEqual(rejected["validation_status"], "rejected")
+        self.assertEqual(rejected["active"], 0)
 
     def test_question_has_one_tag_per_axis_and_can_cross_the_three_axes(self):
         with self.connect() as db:
@@ -2135,16 +2483,25 @@ class SimulatorTestCase(unittest.TestCase):
         exam_id = int(urlsplit(response.headers["Location"]).path.rsplit("/", 1)[1])
 
         self.client.post("/logout")
-        second_user = self.client.post(
-            "/register",
-            data={
+        second_user = self.create_student_as_admin(
+            {
                 "username": "another",
+                "first_name": "Otro",
+                "first_surname": "Estudiante",
+                "primary_phone": "+573001234567",
                 "email": "another@example.com",
                 "password": "another-long-password",
                 "confirmation": "another-long-password",
-            },
+            }
         )
         self.assertEqual(second_user.status_code, 302)
+        self.client.post(
+            "/login",
+            data={
+                "email": "another@example.com",
+                "password": "another-long-password",
+            },
+        )
         self.assertEqual(self.client.get(f"/exams/{exam_id}/results").status_code, 404)
         bank_page = self.client.get("/bank")
         self.assertIn(b"A\xc3\xban no hay preguntas", bank_page.data)

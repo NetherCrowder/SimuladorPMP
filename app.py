@@ -8,6 +8,8 @@ import secrets
 import tempfile
 import threading
 import time
+import xml.etree.ElementTree as ElementTree
+import zipfile
 from datetime import date, datetime, time as datetime_time, timedelta
 from functools import wraps
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -334,81 +336,6 @@ def create_app(test_config=None, initialize_database=True):
         if g_user_id():
             return redirect(url_for("dashboard"))
         return render_template("index.html")
-
-    @app.route("/register", methods=["GET", "POST"])
-    def register():
-        if request.method == "POST":
-            username = request.form.get("username", "").strip()
-            first_name = request.form.get("first_name", "").strip()
-            second_name = request.form.get("second_name", "").strip()
-            first_surname = request.form.get("first_surname", "").strip()
-            second_surname = request.form.get("second_surname", "").strip()
-            document_id = request.form.get("document_id", "").strip()
-            primary_phone = request.form.get("primary_phone", "")
-            secondary_phone = request.form.get("secondary_phone", "")
-            email = request.form.get("email", "").strip().lower()
-            password = request.form.get("password", "")
-            confirmation = request.form.get("confirmation", "")
-
-            if not 3 <= len(username) <= 40:
-                flash("El nombre de usuario debe tener entre 3 y 40 caracteres.", "error")
-            elif not first_name or not first_surname:
-                flash("El primer nombre y el primer apellido son obligatorios.", "error")
-            elif not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
-                flash("Ingresa un correo electrónico válido.", "error")
-            elif len(password) < 10:
-                flash("La contraseña debe tener al menos 10 caracteres.", "error")
-            elif password != confirmation:
-                flash("Las contraseñas no coinciden.", "error")
-            else:
-                try:
-                    primary_phone = normalize_phone_number(
-                        primary_phone, required=True
-                    )
-                    secondary_phone = normalize_phone_number(secondary_phone)
-                except ValueError as error:
-                    flash(str(error), "error")
-                    return render_template("register.html"), 400
-                db = get_db()
-                try:
-                    created_at = time.time()
-                    cursor = db.execute(
-                        "INSERT INTO users "
-                        "(username, email, password_hash, created_at, first_name, "
-                        "second_name, first_surname, second_surname, document_id, "
-                        "primary_phone, secondary_phone) "
-                        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
-                        "RETURNING id",
-                        (
-                            username,
-                            email,
-                            generate_password_hash(password),
-                            created_at,
-                            first_name,
-                            second_name or None,
-                            first_surname,
-                            second_surname or None,
-                            document_id or None,
-                            primary_phone,
-                            secondary_phone,
-                        ),
-                    )
-                    user_id = cursor.fetchone()["id"]
-                    db.execute(
-                        "INSERT INTO user_profiles "
-                        "(user_id, email, registration_date) VALUES (%s, %s, %s)",
-                        (user_id, email, created_at),
-                    )
-                    db.commit()
-                except psycopg2.IntegrityError:
-                    db.rollback()
-                    flash("Ese usuario o correo ya está registrado.", "error")
-                else:
-                    session.clear()
-                    session["user_id"] = str(user_id)
-                    return redirect(url_for("dashboard"))
-            return render_template("register.html"), 400
-        return render_template("register.html")
 
     @app.route("/login", methods=["GET", "POST"])
     def login():
@@ -1477,30 +1404,16 @@ def create_app(test_config=None, initialize_database=True):
             "users": db.execute(
                 "SELECT COUNT(*) AS count FROM users WHERE account_role = 'user'"
             ).fetchone()["count"],
-            "manual_questions": db.execute(
-                "SELECT COUNT(*) AS count FROM manual_question_bank"
-            ).fetchone()["count"],
-            "automated_questions": db.execute(
-                "SELECT COUNT(*) AS count FROM automated_question_bank"
-            ).fetchone()["count"],
-            "pending_questions": db.execute(
-                "SELECT COUNT(*) AS count FROM automated_question_bank "
-                "WHERE validation_status = 'pending'"
+            "available_questions": db.execute(
+                "SELECT COUNT(*) AS count FROM questions WHERE active = 1"
             ).fetchone()["count"],
         }
-        recent_users = db.execute(
-            "SELECT u.id, u.username, u.email, u.first_name, u.second_name, "
-            "u.first_surname, u.second_surname, p.registration_date, p.status "
-            "FROM users u JOIN user_profiles p ON p.user_id = u.id "
-            "WHERE u.account_role = 'user' ORDER BY p.registration_date DESC LIMIT 10"
-        ).fetchall()
-        return render_template(
-            "admin/dashboard.html", counts=counts, recent_users=recent_users
-        )
+        return render_template("admin/dashboard.html", counts=counts)
 
     @app.get("/admin/users")
     @admin_required
     def admin_users():
+        # Consulta todos los estudiantes y añade el número de pruebas.
         users = get_db().execute(
             "SELECT u.id, u.username, u.email, u.first_name, u.second_name, "
             "u.first_surname, u.second_surname, u.document_id, u.primary_phone, "
@@ -1510,7 +1423,288 @@ def create_app(test_config=None, initialize_database=True):
             "FROM users u JOIN user_profiles p ON p.user_id = u.id "
             "WHERE u.account_role = 'user' ORDER BY p.registration_date DESC"
         ).fetchall()
-        return render_template("admin/users.html", users=users)
+        # Consulta las respuestas necesarias para calcular el rendimiento.
+        performance_rows = get_db().execute(
+            "SELECT e.user_id, e.id, e.requested_count, e.status, "
+            "e.started_at, e.ended_at, q.id AS question_id, "
+            "q.question_type, q.options_json, q.correct_answer_json, "
+            "q.correct_option, a.response_json, a.selected_option "
+            "FROM exams e JOIN exam_questions eq ON eq.exam_id = e.id "
+            "JOIN questions q ON q.id = eq.question_id "
+            "LEFT JOIN exam_answers a ON a.exam_id = e.id "
+            "AND a.question_id = eq.question_id "
+            "JOIN users u ON u.id = e.user_id "
+            "WHERE u.account_role = 'user' AND e.status IN ('completed', 'expired')"
+        ).fetchall()
+        # Calcula el promedio global por estudiante.
+        performance_by_user = summarize_user_performance(performance_rows)
+        # Añade el rendimiento calculado a cada fila visible.
+        student_rows = []
+        for user in users:
+            item = dict(user)
+            item["average_score"] = performance_by_user.get(str(user["id"]))
+            student_rows.append(item)
+        # Lee los filtros y el orden solicitado desde la URL.
+        search = request.args.get("search", "").strip()
+        search_field = request.args.get("field", "all")
+        sort = request.args.get("sort", "newest")
+        # Limita los valores aceptados para evitar órdenes inválidos.
+        if search_field not in {"all", "name", "username", "document", "performance"}:
+            abort(400, "Campo de búsqueda no válido.")
+        if sort not in {
+            "newest",
+            "oldest",
+            "most_tests",
+            "least_tests",
+            "active",
+            "inactive",
+        }:
+            abort(400, "Orden de estudiantes no válido.")
+        # Filtra por el campo seleccionado y por rendimiento.
+        if search:
+            normalized_search = search.casefold()
+            student_rows = [
+                student
+                for student in student_rows
+                if student_matches_search(student, normalized_search, search_field)
+            ]
+        # Aplica el orden solicitado sin modificar la consulta base.
+        sorters = {
+            "newest": lambda student: (student["registration_date"], student["id"]),
+            "oldest": lambda student: (student["registration_date"], student["id"]),
+            "most_tests": lambda student: (
+                student["exam_count"],
+                student["registration_date"],
+            ),
+            "least_tests": lambda student: (
+                student["exam_count"],
+                -student["registration_date"],
+            ),
+            "active": lambda student: (
+                student["status"] == "active",
+                student["registration_date"],
+            ),
+            "inactive": lambda student: (
+                student["status"] != "active",
+                student["registration_date"],
+            ),
+        }
+        student_rows.sort(
+            key=sorters[sort],
+            reverse=sort in {"newest", "most_tests", "active", "inactive"},
+        )
+        return render_template(
+            "admin/users.html",
+            users=student_rows,
+            search=search,
+            search_field=search_field,
+            sort=sort,
+        )
+
+    @app.post("/admin/users")
+    @admin_required
+    def create_student():
+        # Normaliza los datos enviados por el formulario administrativo.
+        student = student_form_data(request.form)
+        # Rechaza datos incompletos antes de escribir en la base de datos.
+        error = validate_student_data(student)
+        if error:
+            flash(error, "error")
+            return redirect(url_for("admin_users"))
+        try:
+            # Convierte teléfonos al formato internacional requerido por el esquema.
+            student["primary_phone"] = normalize_phone_number(
+                student["primary_phone"], required=True
+            )
+            student["secondary_phone"] = normalize_phone_number(
+                student["secondary_phone"]
+            )
+        except ValueError as error:
+            flash(str(error), "error")
+            return redirect(url_for("admin_users"))
+        db = get_db()
+        try:
+            # Crea el usuario y su perfil sin iniciar sesión como estudiante.
+            create_student_account(db, student)
+            db.commit()
+        except psycopg2.IntegrityError:
+            db.rollback()
+            flash("Ese nombre de usuario o correo ya está registrado.", "error")
+            return redirect(url_for("admin_users"))
+        flash("Estudiante creado.", "success")
+        return redirect(url_for("admin_users"))
+
+    @app.get("/admin/users/<uuid:user_id>/performance")
+    @admin_required
+    def admin_user_performance(user_id):
+        # Obtiene el estudiante antes de consultar sus pruebas.
+        db = get_db()
+        student = db.execute(
+            "SELECT u.id, u.username, u.email, u.first_name, u.second_name, "
+            "u.first_surname, u.second_surname, u.document_id, u.primary_phone, "
+            "u.secondary_phone, p.registration_date, p.last_login_at, p.status "
+            "FROM users u JOIN user_profiles p ON p.user_id = u.id "
+            "WHERE u.id = %s AND u.account_role = 'user'",
+            (str(user_id),),
+        ).fetchone()
+        if student is None:
+            abort(404)
+        # Valida la página solicitada antes de consultar los registros.
+        try:
+            page = int(request.args.get("page", "1"))
+        except ValueError:
+            abort(400, "Número de página no válido.")
+        if page < 1:
+            abort(400, "Número de página no válido.")
+        # Cuenta todas las pruebas para mostrar el total y calcular la paginación.
+        total_exams = db.execute(
+            "SELECT COUNT(*) AS count FROM exams WHERE user_id = %s",
+            (str(user_id),),
+        ).fetchone()["count"]
+        page_size = 12
+        total_pages = max(1, (total_exams + page_size - 1) // page_size)
+        page = min(page, total_pages)
+        # Obtiene únicamente las pruebas de la página solicitada.
+        exam_ids = [
+            row["id"]
+            for row in db.execute(
+                "SELECT id FROM exams WHERE user_id = %s "
+                "ORDER BY started_at DESC, id DESC LIMIT %s OFFSET %s",
+                (str(user_id), page_size, (page - 1) * page_size),
+            ).fetchall()
+        ]
+        # Consulta las respuestas de esas pruebas para calcular sus puntajes.
+        rows = db.execute(
+            "SELECT e.id, e.requested_count, e.status, e.started_at, e.ended_at, "
+            "q.id AS question_id, q.question_type, q.options_json, "
+            "q.correct_answer_json, "
+            "q.correct_option, a.response_json, a.selected_option "
+            "FROM exams e LEFT JOIN exam_questions eq ON eq.exam_id = e.id "
+            "LEFT JOIN questions q ON q.id = eq.question_id "
+            "LEFT JOIN exam_answers a ON a.exam_id = e.id "
+            "AND a.question_id = eq.question_id "
+            "WHERE e.id = ANY(%s) "
+            "ORDER BY e.started_at DESC, e.id DESC, eq.position",
+            (exam_ids,),
+        ).fetchall()
+        # Agrupa las respuestas por examen y calcula cada puntaje.
+        exams = summarize_student_exams(rows)
+        # Consulta todas las respuestas finalizadas para el rendimiento por tema.
+        performance_rows = db.execute(
+            "SELECT q.question_type, q.options_json, q.correct_answer_json, "
+            "q.correct_option, a.response_json, a.selected_option, "
+            "(SELECT domain_id FROM question_performance_domains "
+            "WHERE question_id = q.id LIMIT 1) AS performance_domain, "
+            "(SELECT eco_domain_id FROM question_eco_domains "
+            "WHERE question_id = q.id LIMIT 1) AS eco_domain, "
+            "(SELECT methodology_id FROM question_methodologies "
+            "WHERE question_id = q.id LIMIT 1) AS methodology "
+            "FROM exams e JOIN exam_questions eq ON eq.exam_id = e.id "
+            "JOIN questions q ON q.id = eq.question_id "
+            "LEFT JOIN exam_answers a ON a.exam_id = e.id "
+            "AND a.question_id = eq.question_id "
+            "WHERE e.user_id = %s AND e.status IN ('completed', 'expired')",
+            (str(user_id),),
+        ).fetchall()
+        # Calcula el rendimiento acumulado por ruta y temática.
+        route_performance = summarize_route_performance(performance_rows)
+        # Consulta las respuestas de todas las pruebas finalizadas.
+        completed_rows = db.execute(
+            "SELECT e.id, e.requested_count, e.status, e.started_at, e.ended_at, "
+            "q.id AS question_id, q.question_type, q.options_json, "
+            "q.correct_answer_json, q.correct_option, a.response_json, "
+            "a.selected_option FROM exams e "
+            "JOIN exam_questions eq ON eq.exam_id = e.id "
+            "JOIN questions q ON q.id = eq.question_id "
+            "LEFT JOIN exam_answers a ON a.exam_id = e.id "
+            "AND a.question_id = eq.question_id "
+            "WHERE e.user_id = %s AND e.status IN ('completed', 'expired')",
+            (str(user_id),),
+        ).fetchall()
+        completed_scores = summarize_student_exams(completed_rows)
+        average_score = (
+            round(
+                sum(exam["score"] for exam in completed_scores)
+                / len(completed_scores)
+            )
+            if completed_scores
+            else None
+        )
+        return render_template(
+            "admin/user_performance.html",
+            student=student,
+            exams=exams,
+            average_score=average_score,
+            completed_count=len(completed_scores),
+            total_exams=total_exams,
+            route_performance=route_performance,
+            page=page,
+            total_pages=total_pages,
+        )
+
+    @app.get("/admin/users/<uuid:user_id>/exams/<int:exam_id>/results")
+    @admin_required
+    def admin_exam_results(user_id, exam_id):
+        # Verifica que la prueba pertenezca al estudiante seleccionado.
+        db = get_db()
+        exam = admin_student_exam(db, user_id, exam_id)
+        if exam["status"] == "active":
+            return redirect(url_for("admin_user_performance", user_id=user_id))
+        # Consulta respuestas y claves para reproducir el resultado del estudiante.
+        rows = db.execute(
+            "SELECT q.question_type, q.options_json, q.correct_answer_json, "
+            "q.correct_option, a.response_json, a.selected_option "
+            "FROM exam_questions eq JOIN questions q ON q.id = eq.question_id "
+            "LEFT JOIN exam_answers a ON a.exam_id = eq.exam_id "
+            "AND a.question_id = eq.question_id WHERE eq.exam_id = %s "
+            "ORDER BY eq.position",
+            (exam_id,),
+        ).fetchall()
+        # Cuenta respuestas correctas, incorrectas y sin responder.
+        counts = {
+            "total": len(rows),
+            "correct": 0,
+            "incorrect": 0,
+            "unanswered": 0,
+        }
+        for row in rows:
+            response = (
+                json.loads(row["response_json"])
+                if row["response_json"] is not None
+                else row["selected_option"]
+            )
+            if response is None:
+                counts["unanswered"] += 1
+                counts["incorrect"] += 1
+            elif valid_single_choice_answer(
+                row["question_type"],
+                json.loads(
+                    row["correct_answer_json"] or str(row["correct_option"])
+                ),
+                json.loads(row["options_json"]),
+            ) and exam_response_is_correct(row):
+                counts["correct"] += 1
+            else:
+                counts["incorrect"] += 1
+        # Calcula el porcentaje global sobre las preguntas de la prueba.
+        counts["score"] = (
+            round(counts["correct"] * 100 / counts["total"])
+            if counts["total"]
+            else 0
+        )
+        # Obtiene datos del estudiante para identificar la vista administrativa.
+        student = db.execute(
+            "SELECT u.id, u.username, u.first_name, u.second_name, "
+            "u.first_surname, u.second_surname FROM users u "
+            "WHERE u.id = %s AND u.account_role = 'user'",
+            (str(user_id),),
+        ).fetchone()
+        return render_template(
+            "admin/exam_results.html",
+            exam=exam,
+            counts=counts,
+            student=student,
+        )
 
     @app.post("/admin/users/<uuid:user_id>/status")
     @admin_required
@@ -1638,27 +1832,185 @@ def create_app(test_config=None, initialize_database=True):
     @admin_required
     def admin_questions():
         db = get_db()
+        search = request.args.get("search", "").strip()
+        question_type = request.args.get("type", "").strip()
+        status = request.args.get("status", "").strip()
+        route = request.args.get("route", "all").strip()
+        category = request.args.get("category", "").strip()
+        if route not in {"all", "performance", "eco", "methodology"}:
+            abort(400, "Ruta de clasificación no válida.")
+        if question_type and question_type not in QUESTION_TYPES:
+            abort(400, "Tipo de pregunta no válido.")
+        if status not in {
+            "",
+            "active",
+            "inactive",
+            "pending",
+            "approved",
+            "rejected",
+        }:
+            abort(400, "Estado de banco no válido.")
+        if category:
+            route_config = PRACTICE_ROUTES.get(route)
+            if route_config is None or category not in route_config["categories"]:
+                abort(400, "Tema de clasificación no válido.")
+        try:
+            manual_page = int(request.args.get("manual_page", "1"))
+            automated_page = int(request.args.get("automated_page", "1"))
+        except ValueError:
+            abort(400, "Número de página no válido.")
+        if manual_page < 1 or automated_page < 1:
+            abort(400, "Número de página no válido.")
+        page_size = 10
+
+        def build_filters(table_alias, bank_kind):
+            conditions = []
+            params = []
+            if search:
+                conditions.append(
+                    f"LOWER({table_alias}.stem) LIKE LOWER(%s)"
+                    if bank_kind == "manual"
+                    else f"LOWER({table_alias}.question) LIKE LOWER(%s)"
+                )
+                params.append(f"%{search}%")
+            if question_type:
+                conditions.append("q.question_type = %s")
+                params.append(question_type)
+            if route != "all":
+                route_config = PRACTICE_ROUTES[route]
+                if category:
+                    conditions.append(
+                        f"EXISTS (SELECT 1 FROM {route_config['table']} category "
+                        "WHERE category.question_id = b.question_id "
+                        f"AND category.{route_config['column']} = %s)"
+                    )
+                    params.append(category)
+                else:
+                    conditions.append(
+                        f"EXISTS (SELECT 1 FROM {route_config['table']} category "
+                        "WHERE category.question_id = b.question_id)"
+                    )
+            if category and route == "all":
+                abort(400, "Selecciona una ruta antes del tema.")
+            return conditions, params
+
+        manual_conditions, manual_params = build_filters("b", "manual")
+        manual_conditions_extra = list(manual_conditions)
+        manual_params_extra = list(manual_params)
+        if status in {"active", "inactive"}:
+            manual_conditions_extra.append(
+                "(b.status = %s)"
+            )
+            manual_params_extra.append(status == "active")
+        manual_where = (
+            " WHERE " + " AND ".join(manual_conditions_extra)
+            if manual_conditions_extra
+            else ""
+        )
+        manual_count = db.execute(
+            "SELECT COUNT(*) AS count FROM manual_question_bank b "
+            "LEFT JOIN questions q ON q.id = b.question_id"
+            f"{manual_where}",
+            manual_params_extra,
+        ).fetchone()["count"]
+        manual_total_pages = max(1, (manual_count + page_size - 1) // page_size)
+        manual_page = min(manual_page, manual_total_pages)
+        manual_conditions_extra = list(manual_conditions)
+        manual_params_extra = list(manual_params)
+        if status in {"active", "inactive"}:
+            manual_conditions_extra.append("b.status = %s")
+            manual_params_extra.append(status == "active")
+        manual_where = (
+            " WHERE " + " AND ".join(manual_conditions_extra)
+            if manual_conditions_extra
+            else ""
+        )
+        manual_params_extra.extend(
+            [page_size, (manual_page - 1) * page_size]
+        )
         manual = db.execute(
             "SELECT b.id, b.question_id, b.stem AS question, b.added_at, "
             "CASE WHEN b.status THEN 'active' ELSE 'inactive' END AS status, "
-            "q.question_type, NULL AS validation_status, q.active "
+            "q.question_type, NULL AS validation_status, q.active, "
+            "(SELECT domain_id FROM question_performance_domains "
+            "WHERE question_id = b.question_id LIMIT 1) AS performance_category, "
+            "(SELECT eco_domain_id FROM question_eco_domains "
+            "WHERE question_id = b.question_id LIMIT 1) AS eco_category, "
+            "(SELECT methodology_id FROM question_methodologies "
+            "WHERE question_id = b.question_id LIMIT 1) AS methodology_category "
             "FROM manual_question_bank b LEFT JOIN questions q ON q.id = b.question_id"
+            f"{manual_where} "
+            "ORDER BY b.added_at DESC, b.id DESC LIMIT %s OFFSET %s",
+            manual_params_extra,
         ).fetchall()
+
+        automated_conditions, automated_params = build_filters("b", "automated")
+        automated_conditions_extra = list(automated_conditions)
+        automated_params_extra = list(automated_params)
+        if status in {"active", "inactive"}:
+            automated_conditions_extra.append("b.status = %s")
+            automated_params_extra.append("active" if status == "active" else "inactive")
+        elif status in {"pending", "approved", "rejected"}:
+            automated_conditions_extra.append("b.validation_status = %s")
+            automated_params_extra.append(status)
+        automated_where = (
+            " WHERE " + " AND ".join(automated_conditions_extra)
+            if automated_conditions_extra
+            else ""
+        )
+        automated_count = db.execute(
+            "SELECT COUNT(*) AS count FROM automated_question_bank b "
+            "LEFT JOIN questions q ON q.id = b.question_id"
+            f"{automated_where}",
+            automated_params_extra,
+        ).fetchone()["count"]
+        automated_total_pages = max(
+            1,
+            (automated_count + page_size - 1) // page_size,
+        )
+        automated_page = min(automated_page, automated_total_pages)
+        automated_params_extra.extend(
+            [page_size, (automated_page - 1) * page_size]
+        )
         automated = db.execute(
             "SELECT b.id, b.question_id, b.question, b.added_at, b.status, "
-            "b.validation_status, q.question_type, q.active "
+            "b.validation_status, q.question_type, q.active, "
+            "(SELECT domain_id FROM question_performance_domains "
+            "WHERE question_id = b.question_id LIMIT 1) AS performance_category, "
+            "(SELECT eco_domain_id FROM question_eco_domains "
+            "WHERE question_id = b.question_id LIMIT 1) AS eco_category, "
+            "(SELECT methodology_id FROM question_methodologies "
+            "WHERE question_id = b.question_id LIMIT 1) AS methodology_category "
             "FROM automated_question_bank b "
             "LEFT JOIN questions q ON q.id = b.question_id"
+            f"{automated_where} "
+            "ORDER BY b.added_at DESC, b.id DESC LIMIT %s OFFSET %s",
+            automated_params_extra,
         ).fetchall()
         return render_template(
-            "admin/questions.html", manual=manual, automated=automated
+            "admin/questions.html",
+            manual=manual,
+            automated=automated,
+            manual_count=manual_count,
+            automated_count=automated_count,
+            manual_page=manual_page,
+            automated_page=automated_page,
+            manual_total_pages=manual_total_pages,
+            automated_total_pages=automated_total_pages,
+            search=search,
+            selected_type=question_type,
+            selected_status=status,
+            selected_route=route,
+            selected_category=category,
+            practice_routes=PRACTICE_ROUTES,
         )
 
     @app.route("/admin/questions/new", methods=["GET", "POST"])
     @admin_required
     def new_admin_question():
         kind = request.values.get("kind", "manual")
-        if kind not in {"manual", "automated"}:
+        # Las preguntas automáticas se cargan en bloque; no se capturan individualmente.
+        if kind != "manual":
             abort(400, "Tipo de banco no válido.")
         if request.method == "POST":
             errors = save_admin_question(get_db(), kind)
@@ -1686,6 +2038,38 @@ def create_app(test_config=None, initialize_database=True):
                 "methodology": [],
             },
         )
+
+    @app.post("/admin/questions/import")
+    @admin_required
+    def import_automated_questions():
+        # Obtiene el archivo enviado por el administrador.
+        uploaded = request.files.get("questions_file")
+        if uploaded is None or not uploaded.filename:
+            flash("Selecciona un archivo JSON o XLSX.", "error")
+            return redirect(url_for("admin_questions"))
+        db = get_db()
+        try:
+            # Valida todo el archivo antes de ejecutar inserciones.
+            questions = parse_automated_questions_file(uploaded)
+            for question in questions:
+                insert_imported_automated_question(db, question)
+            db.commit()
+        except (
+            UnicodeDecodeError,
+            json.JSONDecodeError,
+            KeyError,
+            psycopg2.Error,
+            ValueError,
+            zipfile.BadZipFile,
+        ) as error:
+            db.rollback()
+            flash(
+                "No se pudo importar el archivo. Revisa los datos y los valores únicos.",
+                "error",
+            )
+            return redirect(url_for("admin_questions"))
+        flash(f"Se importaron {len(questions)} preguntas automáticas.", "success")
+        return redirect(url_for("admin_questions"))
 
     @app.route("/admin/questions/<kind>/<int:bank_id>/edit", methods=["GET", "POST"])
     @admin_required
@@ -1790,7 +2174,27 @@ def create_app(test_config=None, initialize_database=True):
                 (int(active), entry["question_id"]),
             )
         db.commit()
-        flash("Estado y disponibilidad de la pregunta actualizados.", "success")
+        message = "Estado y disponibilidad de la pregunta actualizados."
+        # Las solicitudes AJAX reciben datos JSON y mantienen la página abierta.
+        if (
+            request.headers.get("X-Requested-With") == "XMLHttpRequest"
+            or "application/json" in request.headers.get("Accept", "")
+        ):
+            if kind == "automated":
+                return jsonify(
+                    success=True,
+                    validation=validation,
+                    status=status,
+                    available=active == 1,
+                    message=message,
+                )
+            return jsonify(
+                success=True,
+                status=status,
+                available=active == 1,
+                message=message,
+            )
+        flash(message, "success")
         return redirect(url_for("admin_questions"))
 
     return app
@@ -1868,6 +2272,113 @@ def normalize_phone_number(value, *, required=False):
     return phone
 
 
+def student_form_data(form):
+    # Extrae solo los campos permitidos para evitar persistir datos inesperados.
+    return {
+        "username": form.get("username", "").strip(),
+        "first_name": form.get("first_name", "").strip(),
+        "second_name": form.get("second_name", "").strip(),
+        "first_surname": form.get("first_surname", "").strip(),
+        "second_surname": form.get("second_surname", "").strip(),
+        "document_id": form.get("document_id", "").strip(),
+        "primary_phone": form.get("primary_phone", ""),
+        "secondary_phone": form.get("secondary_phone", ""),
+        "email": form.get("email", "").strip().lower(),
+        "password": form.get("password", ""),
+        "confirmation": form.get("confirmation", ""),
+    }
+
+
+def validate_student_data(student):
+    # Valida identificadores, nombres, correo y contraseña antes de insertar.
+    if not 3 <= len(student["username"]) <= 40:
+        return "El nombre de usuario debe tener entre 3 y 40 caracteres."
+    if not student["first_name"] or not student["first_surname"]:
+        return "El primer nombre y el primer apellido son obligatorios."
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", student["email"]):
+        return "Ingresa un correo electrónico válido."
+    if len(student["password"]) < 10:
+        return "La contraseña debe tener al menos 10 caracteres."
+    if student["password"] != student["confirmation"]:
+        return "Las contraseñas no coinciden."
+    return None
+
+
+def create_student_account(db, student):
+    # Inserta una cuenta normal y su perfil; nunca asigna rol privilegiado.
+    created_at = time.time()
+    account = db.execute(
+        "INSERT INTO users "
+        "(username, email, password_hash, created_at, first_name, "
+        "second_name, first_surname, second_surname, document_id, "
+        "primary_phone, secondary_phone) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+        "RETURNING id",
+        (
+            student["username"],
+            student["email"],
+            generate_password_hash(student["password"]),
+            created_at,
+            student["first_name"],
+            student["second_name"] or None,
+            student["first_surname"],
+            student["second_surname"] or None,
+            student["document_id"] or None,
+            student["primary_phone"],
+            student["secondary_phone"],
+        ),
+    ).fetchone()
+    db.execute(
+        "INSERT INTO user_profiles "
+        "(user_id, email, registration_date) VALUES (%s, %s, %s)",
+        (account["id"], student["email"], created_at),
+    )
+    return account["id"]
+
+
+def summarize_user_performance(rows):
+    # Agrupa las respuestas por prueba antes de calcular promedios.
+    exams = summarize_student_exams(rows)
+    # Acumula los puntajes de cada estudiante.
+    scores_by_user = {}
+    for exam in exams:
+        user_id = str(exam["user_id"])
+        scores_by_user.setdefault(user_id, []).append(exam["score"])
+    # Devuelve el promedio global redondeado por estudiante.
+    return {
+        user_id: round(sum(scores) / len(scores))
+        for user_id, scores in scores_by_user.items()
+    }
+
+
+def student_matches_search(student, search, field):
+    # Construye el texto visible de nombre y datos de identificación.
+    full_name = " ".join(
+        value
+        for value in (
+            student["first_name"],
+            student["second_name"],
+            student["first_surname"],
+            student["second_surname"],
+        )
+        if value
+    )
+    # Compara el término con el campo solicitado.
+    searchable = {
+        "name": full_name,
+        "username": student["username"],
+        "document": student["document_id"] or "",
+        "performance": (
+            f"{student['average_score']}%"
+            if student["average_score"] is not None
+            else "sin rendimiento"
+        ),
+    }
+    if field == "all":
+        return any(search in value.casefold() for value in searchable.values())
+    return search in searchable[field].casefold()
+
+
 def create_superuser_account(
     db,
     *,
@@ -1935,6 +2446,313 @@ def admin_question_selections():
         "methodology": [methodology] if methodology else [],
         "performance": [performance] if performance else [],
     }
+
+
+def parse_automated_questions_file(uploaded):
+    # Limita el formato a archivos JSON o XLSX.
+    extension = os.path.splitext(uploaded.filename)[1].lower()
+    if extension not in {".json", ".xlsx"}:
+        raise ValueError("El archivo debe tener extensión JSON o XLSX.")
+    # Convierte JSON o XLSX a una lista común de registros.
+    if extension == ".json":
+        # Lee JSON como texto UTF-8, admitiendo BOM inicial.
+        text = uploaded.stream.read().decode("utf-8-sig")
+        payload = json.loads(text)
+        records = payload.get("questions", payload) if isinstance(payload, dict) else payload
+        if not isinstance(records, list):
+            raise ValueError("El JSON debe contener una lista de preguntas.")
+    else:
+        # Lee el formato XLSX con XML y ZIP, sin dependencias externas.
+        rows = read_xlsx_rows(uploaded.stream)
+        if not rows:
+            raise ValueError("El archivo XLSX no contiene preguntas.")
+        headers = [
+            str(value).strip() if value is not None else ""
+            for value in rows[0]
+        ]
+        if not headers or any(not header for header in headers):
+            raise ValueError("La primera fila XLSX debe contener todos los encabezados.")
+        records = []
+        for row in rows[1:]:
+            if not any(value not in (None, "") for value in row):
+                continue
+            records.append(
+                {
+                    header: value
+                    for header, value in zip(headers, row)
+                }
+            )
+        if not records:
+            raise ValueError("El archivo XLSX no contiene preguntas.")
+    if not records:
+        raise ValueError("El archivo no contiene preguntas.")
+    # Normaliza y valida todas las filas antes de insertar.
+    return [
+        normalize_imported_automated_question(record, index)
+        for index, record in enumerate(records, start=1)
+    ]
+
+
+def read_xlsx_rows(stream):
+    # Obtiene textos compartidos y la ruta de la primera hoja del archivo XLSX.
+    spreadsheet_namespace = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    relationship_namespace = (
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    )
+    package_namespace = (
+        "http://schemas.openxmlformats.org/package/2006/relationships"
+    )
+    with zipfile.ZipFile(stream) as archive:
+        shared_strings = []
+        if "xl/sharedStrings.xml" in archive.namelist():
+            shared_root = ElementTree.fromstring(
+                archive.read("xl/sharedStrings.xml")
+            )
+            for item in shared_root.findall(
+                f"{{{spreadsheet_namespace}}}si"
+            ):
+                shared_strings.append(
+                    "".join(
+                        text.text or ""
+                        for text in item.iter(
+                            f"{{{spreadsheet_namespace}}}t"
+                        )
+                    )
+                )
+        workbook_root = ElementTree.fromstring(archive.read("xl/workbook.xml"))
+        relationships_root = ElementTree.fromstring(
+            archive.read("xl/_rels/workbook.xml.rels")
+        )
+        relationships = {
+            relationship.attrib["Id"]: relationship.attrib["Target"]
+            for relationship in relationships_root.findall(
+                f"{{{package_namespace}}}Relationship"
+            )
+        }
+        first_sheet = workbook_root.find(
+            f".//{{{spreadsheet_namespace}}}sheet"
+        )
+        if first_sheet is None:
+            raise ValueError("El archivo XLSX no contiene hojas.")
+        relationship_id = first_sheet.attrib[
+            f"{{{relationship_namespace}}}id"
+        ]
+        sheet_path = relationships[relationship_id].lstrip("/")
+        if not sheet_path.startswith("xl/"):
+            sheet_path = f"xl/{sheet_path}"
+        sheet_root = ElementTree.fromstring(archive.read(sheet_path))
+    # Convierte celdas XLSX a filas con valores nativos.
+    rows = []
+    for row in sheet_root.findall(
+        f".//{{{spreadsheet_namespace}}}sheetData/"
+        f"{{{spreadsheet_namespace}}}row"
+    ):
+        values = {}
+        for cell in row.findall(f"{{{spreadsheet_namespace}}}c"):
+            reference = cell.attrib.get("r", "")
+            column_letters = re.match(r"[A-Z]+", reference)
+            if column_letters is None:
+                continue
+            column_index = 0
+            for letter in column_letters.group():
+                column_index = column_index * 26 + ord(letter) - ord("A") + 1
+            column_index -= 1
+            cell_type = cell.attrib.get("t")
+            if cell_type == "inlineStr":
+                value = "".join(
+                    text.text or ""
+                    for text in cell.iter(
+                        f"{{{spreadsheet_namespace}}}t"
+                    )
+                )
+            else:
+                value_element = cell.find(
+                    f"{{{spreadsheet_namespace}}}v"
+                )
+                value = (
+                    value_element.text
+                    if value_element is not None
+                    else None
+                )
+                if cell_type == "s" and value is not None:
+                    value = shared_strings[int(value)]
+                elif cell_type == "b" and value is not None:
+                    value = value == "1"
+                elif value is not None and "." not in value:
+                    try:
+                        value = int(value)
+                    except ValueError:
+                        pass
+            values[column_index] = value
+        if values:
+            rows.append(
+                [
+                    values.get(column_index)
+                    for column_index in range(max(values) + 1)
+                ]
+            )
+    return rows
+
+
+def parse_imported_options(value):
+    # Admite listas JSON, textos separados por punto vertical o líneas.
+    if isinstance(value, list):
+        options = value
+    elif isinstance(value, str):
+        stripped = value.strip()
+        try:
+            parsed = json.loads(stripped)
+            options = parsed if isinstance(parsed, list) else []
+        except json.JSONDecodeError:
+            options = stripped.split("|") if "|" in stripped else stripped.splitlines()
+    else:
+        options = []
+    return [str(option).strip() for option in options if str(option).strip()]
+
+
+def parse_imported_answers(value, option_count, question_type):
+    # Admite índices 1-based, letras o listas JSON.
+    if isinstance(value, str):
+        stripped = value.strip()
+        try:
+            parsed = json.loads(stripped)
+        except json.JSONDecodeError:
+            parsed = stripped.split("|") if "|" in stripped else stripped.splitlines()
+    else:
+        parsed = value
+    if not isinstance(parsed, list):
+        parsed = [parsed]
+    answers = []
+    for raw_answer in parsed:
+        answer_text = str(raw_answer).strip().upper()
+        if answer_text.isdigit():
+            answer_index = int(answer_text) - 1
+        elif len(answer_text) == 1 and "A" <= answer_text <= "Z":
+            answer_index = ord(answer_text) - ord("A")
+        else:
+            raise ValueError("Las respuestas correctas deben usar números o letras.")
+        if not 0 <= answer_index < option_count:
+            raise ValueError("Una respuesta correcta está fuera de las opciones.")
+        answers.append(answer_index)
+    if question_type == "multiple_choice" and len(answers) != 1:
+        raise ValueError("Multiple Choice requiere una única respuesta correcta.")
+    if question_type == "multiple_responses" and not 2 <= len(answers) <= 3:
+        raise ValueError("Multiple Responses requiere dos o tres respuestas correctas.")
+    if len(answers) != len(set(answers)):
+        raise ValueError("Las respuestas correctas no pueden repetirse.")
+    return answers[0] if question_type == "multiple_choice" else answers
+
+
+def normalize_imported_automated_question(record, position):
+    # Exige un registro de objeto con los datos mínimos.
+    if not isinstance(record, dict):
+        raise ValueError(f"Pregunta {position}: el registro debe ser un objeto.")
+    question_type = str(record.get("question_type", "")).strip()
+    prompt = str(record.get("prompt", "")).strip()
+    explanation = str(record.get("explanation", "")).strip()
+    options = parse_imported_options(record.get("options"))
+    performance_domain = str(record.get("performance_domain", "")).strip()
+    eco_domain = str(record.get("eco_domain", "")).strip()
+    methodology = str(record.get("methodology", "")).strip()
+    if question_type not in {"multiple_choice", "multiple_responses"}:
+        raise ValueError(
+            f"Pregunta {position}: solo se permiten Multiple Choice y Multiple Responses."
+        )
+    if not prompt or not explanation:
+        raise ValueError(f"Pregunta {position}: faltan pregunta o explicación.")
+    if len(options) != 4:
+        raise ValueError(f"Pregunta {position}: se requieren exactamente cuatro opciones.")
+    correct_answers = record.get("correct_answers")
+    if correct_answers is None:
+        correct_answers = record.get("correct_answer")
+    correct_answer = parse_imported_answers(
+        correct_answers, len(options), question_type
+    )
+    if performance_domain not in PERFORMANCE_DOMAINS:
+        raise ValueError(f"Pregunta {position}: dominio de desempeño no válido.")
+    if eco_domain not in ECO_DOMAINS:
+        raise ValueError(f"Pregunta {position}: dominio ECO no válido.")
+    if methodology not in METHODOLOGIES:
+        raise ValueError(f"Pregunta {position}: enfoque de desarrollo no válido.")
+    # Devuelve una estructura lista para insertar en una sola transacción.
+    return {
+        "prompt": prompt,
+        "question_type": question_type,
+        "options": options,
+        "correct_answer": correct_answer,
+        "explanation": explanation,
+        "performance_domain": performance_domain,
+        "eco_domain": eco_domain,
+        "methodology": methodology,
+    }
+
+
+def insert_imported_automated_question(db, question):
+    # Construye la configuración compatible con el examinador.
+    interaction_config = question_interaction_config(
+        question["question_type"],
+        question["prompt"],
+        question["options"],
+        question["correct_answer"],
+        {},
+    )
+    # Inserta la pregunta base con estado desactivado.
+    inserted = db.execute(
+        "INSERT INTO questions "
+        "(prompt, options_json, option_feedback_json, correct_option, "
+        "question_type, content_json, correct_answer_json, explanation, "
+        "source_type, active, created_at) "
+        "VALUES (%s, %s, %s, %s, %s, '{}', %s, %s, 'automated', 0, %s) "
+        "RETURNING id",
+        (
+            question["prompt"],
+            json.dumps(question["options"], ensure_ascii=False),
+            json.dumps(
+                [question["explanation"] for _ in question["options"]],
+                ensure_ascii=False,
+            ),
+            question["correct_answer"]
+            if isinstance(question["correct_answer"], int)
+            else 0,
+            question["question_type"],
+            json.dumps(question["correct_answer"], ensure_ascii=False),
+            question["explanation"],
+            time.time(),
+        ),
+    ).fetchone()
+    question_id = inserted["id"]
+    # Inserta los tres tags obligatorios.
+    db.execute(
+        "INSERT INTO question_performance_domains VALUES (%s, %s)",
+        (question_id, question["performance_domain"]),
+    )
+    db.execute(
+        "INSERT INTO question_methodologies VALUES (%s, %s)",
+        (question_id, question["methodology"]),
+    )
+    db.execute(
+        "INSERT INTO question_eco_domains VALUES (%s, %s)",
+        (question_id, question["eco_domain"]),
+    )
+    # Guarda la entrada automática pendiente de aprobación.
+    db.execute(
+        "INSERT INTO automated_question_bank "
+        "(question_id, question, official_domains_json, "
+        "methodological_approaches_json, performance_domains_json, answer, "
+        "feedback, added_at, validation_status, status, interaction_config) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'pending', 'inactive', %s::jsonb)",
+        (
+            question_id,
+            question["prompt"],
+            json.dumps([question["eco_domain"]]),
+            json.dumps([question["methodology"]]),
+            json.dumps([question["performance_domain"]]),
+            json.dumps(question["correct_answer"], ensure_ascii=False),
+            question["explanation"],
+            time.time(),
+            json.dumps(interaction_config, ensure_ascii=False),
+        ),
+    )
 
 
 def question_form_values(question, selected):
@@ -2008,6 +2826,14 @@ def save_admin_question(db, kind, bank_entry=None, existing_question=None):
         errors.append("La pregunta y su retroalimentación son obligatorias.")
     if question_type not in QUESTION_TYPES:
         errors.append("Selecciona un tipo de pregunta válido.")
+    if kind == "automated" and question_type not in {
+        "multiple_choice",
+        "multiple_responses",
+    }:
+        errors.append(
+            "Las preguntas automáticas solo pueden ser Multiple Choice "
+            "o Multiple Responses."
+        )
     if (
         len(selected["performance"]) != 1
         or selected["performance"][0] not in PERFORMANCE_DOMAINS
@@ -3059,6 +3885,142 @@ def owned_exam(db, exam_id):
     if exam is None:
         abort(404)
     return exam
+
+
+def admin_student_exam(db, user_id, exam_id):
+    # Restringe el acceso a una prueba cuyo propietario sea el usuario indicado.
+    exam = db.execute(
+        "SELECT * FROM exams WHERE id = %s AND user_id = %s",
+        (exam_id, str(user_id)),
+    ).fetchone()
+    if exam is None:
+        abort(404)
+    return exam
+
+
+def summarize_student_exams(rows):
+    # Agrupa respuestas por prueba y calcula los aciertos sobre todas las preguntas.
+    grouped = {}
+    for row in rows:
+        exam = grouped.setdefault(
+            row["id"],
+            {
+                "id": row["id"],
+                "requested_count": row["requested_count"],
+                "status": row["status"],
+                "started_at": row["started_at"],
+                "ended_at": row["ended_at"],
+                "user_id": row.get("user_id"),
+                "total": 0,
+                "correct": 0,
+            },
+        )
+        # Una prueba sin preguntas conserva sus datos, pero no suma respuestas.
+        if row["question_id"] is None:
+            continue
+        exam["total"] = exam.get("total", 0) + 1
+        correct_answer = json.loads(
+            row["correct_answer_json"] or str(row["correct_option"])
+        )
+        options = json.loads(row["options_json"])
+        exam["correct"] = exam.get("correct", 0) + int(
+            valid_single_choice_answer(
+                row["question_type"], correct_answer, options
+            )
+            and exam_response_is_correct(row)
+        )
+    # Convierte los conteos en porcentajes para mostrar el rendimiento.
+    exams = list(grouped.values())
+    for exam in exams:
+        exam["correct"] = exam.get("correct", 0)
+        exam["score"] = (
+            round(exam["correct"] * 100 / exam["total"])
+            if exam["total"]
+            else 0
+        )
+    return exams
+
+
+def summarize_route_performance(rows):
+    # Inicializa las tres rutas con todas sus temáticas para mostrar ceros claros.
+    metrics = {
+        "performance": {
+            "label": "Dominios de desempeño",
+            "categories": [
+                {
+                    "id": category_id,
+                    "label": label,
+                    "correct": 0,
+                    "total": 0,
+                }
+                for category_id, label in PERFORMANCE_DOMAINS.items()
+            ],
+        },
+        "eco": {
+            "label": "Dominios ECO",
+            "categories": [
+                {
+                    "id": category_id,
+                    "label": label,
+                    "correct": 0,
+                    "total": 0,
+                }
+                for category_id, label in ECO_DOMAINS.items()
+            ],
+        },
+        "methodology": {
+            "label": "Enfoques de desarrollo",
+            "categories": [
+                {
+                    "id": category_id,
+                    "label": label,
+                    "correct": 0,
+                    "total": 0,
+                }
+                for category_id, label in METHODOLOGIES.items()
+            ],
+        },
+    }
+    # Índices permiten acumular cada respuesta sin repetir búsquedas lineales.
+    category_indexes = {
+        route_id: {
+            category["id"]: category
+            for category in route["categories"]
+        }
+        for route_id, route in metrics.items()
+    }
+    # Cada pregunta pertenece a una categoría de cada ruta; se cuenta en las tres.
+    for row in rows:
+        correct_answer = json.loads(
+            row["correct_answer_json"] or str(row["correct_option"])
+        )
+        options = json.loads(row["options_json"])
+        is_correct = int(
+            valid_single_choice_answer(
+                row["question_type"], correct_answer, options
+            )
+            and exam_response_is_correct(row)
+        )
+        category_ids = {
+            "performance": row["performance_domain"],
+            "eco": row["eco_domain"],
+            "methodology": row["methodology"],
+        }
+        for route_id, category_id in category_ids.items():
+            category = category_indexes[route_id].get(category_id)
+            if category is None:
+                continue
+            category["total"] += 1
+            category["correct"] += is_correct
+    # Convierte los conteos acumulados en porcentajes para cada temática.
+    for route in metrics.values():
+        for category in route["categories"]:
+            category["score"] = (
+                round(category["correct"] * 100 / category["total"])
+                if category["total"]
+                else None
+            )
+    return metrics
 
 
 def finalize_exam(db, exam, expired=False):

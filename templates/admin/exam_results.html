@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Resultados de estudiante · Administración PMP{% endblock %}
+{% block content %}
+  {# Identifica la prueba y el estudiante observado por el administrador. #}
+  <p class="eyebrow">Prueba {{ exam.id }} · {{ "Tiempo agotado" if exam.status == "expired" else "Finalizada" }}</p>
+  <h1>Resultados de {{ student.first_name }} {{ student.second_name or "" }} {{ student.first_surname }} {{ student.second_surname or "" }}</h1>
+  <p class="muted">{{ exam.requested_count }} preguntas · Iniciada {{ exam.started_at|datetime }}</p>
+  {# Presenta el puntaje global calculado con las respuestas almacenadas. #}
+  <section class="panel score-summary">
+    <h2>Score global</h2>
+    <p class="score-value">{{ counts.score }}%</p>
+  </section>
+  {# Desglosa los resultados para facilitar el seguimiento del rendimiento. #}
+  <section class="stat-grid result-grid" aria-label="Detalle de respuestas">
+    <div class="stat-card"><span>Respuestas correctas:</span><strong class="result-count correct">{{ counts.correct }}</strong></div>
+    <div class="stat-card"><span>Respuestas equivocadas:</span><strong class="result-count incorrect">{{ counts.incorrect }}</strong></div>
+    <div class="stat-card"><span>Sin responder:</span><strong class="result-count unanswered">{{ counts.unanswered }}</strong></div>
+    <div class="stat-card"><span>Total de preguntas:</span><strong>{{ counts.total }}</strong></div>
+  </section>
+  {# Devuelve al administrador al historial del mismo estudiante. #}
+  <div class="actions">
+    <a class="button secondary" href="{{ url_for('admin_user_performance', user_id=student.id) }}">Volver al rendimiento</a>
+  </div>
+{% endblock %}

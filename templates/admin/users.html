@@ -1,14 +1,49 @@
 {% extends "base.html" %}
+{% block head %}<script defer src="{{ url_for('static', filename='admin-users.js') }}"></script>{% endblock %}
 {% block title %}Usuarios · Administración PMP{% endblock %}
 {% block content %}
+  {# Muestra el encabezado de la sección administrativa. #}
   <div class="page-heading">
-    <div><p class="eyebrow">Administración</p><h1>Usuarios registrados</h1></div>
+    <div><p class="eyebrow">Administración</p><h1>Estudiantes registrados</h1></div>
+    {# Abre el diálogo de creación sin reemplazar el listado visible. #}
+    <button class="button" type="button" data-open-student-dialog>Crear estudiante</button>
   </div>
+  {# Permite buscar y ordenar estudiantes sin cambiar su información. #}
+  <form class="panel student-filters" method="get">
+    <label>Buscar
+      <input type="search" name="search" value="{{ search }}"
+             placeholder="Nombre, usuario, documento o rendimiento">
+    </label>
+    <label>Buscar por
+      <select name="field">
+        <option value="all" {% if search_field == "all" %}selected{% endif %}>Todos los campos</option>
+        <option value="name" {% if search_field == "name" %}selected{% endif %}>Nombre</option>
+        <option value="username" {% if search_field == "username" %}selected{% endif %}>Usuario</option>
+        <option value="document" {% if search_field == "document" %}selected{% endif %}>Documento</option>
+        <option value="performance" {% if search_field == "performance" %}selected{% endif %}>Rendimiento</option>
+      </select>
+    </label>
+    <label>Ordenar por
+      <select name="sort">
+        <option value="newest" {% if sort == "newest" %}selected{% endif %}>Usuario más reciente</option>
+        <option value="oldest" {% if sort == "oldest" %}selected{% endif %}>Usuario más antiguo</option>
+        <option value="most_tests" {% if sort == "most_tests" %}selected{% endif %}>Más pruebas</option>
+        <option value="least_tests" {% if sort == "least_tests" %}selected{% endif %}>Menos pruebas</option>
+        <option value="active" {% if sort == "active" %}selected{% endif %}>Activos primero</option>
+        <option value="inactive" {% if sort == "inactive" %}selected{% endif %}>Inactivos primero</option>
+      </select>
+    </label>
+    <div class="actions">
+      <button class="button" type="submit">Aplicar</button>
+      <a class="button secondary" href="{{ url_for('admin_users') }}">Limpiar</a>
+    </div>
+  </form>
+  {# Mantiene el listado como contenido principal de la página. #}
   {% if users %}
     <div class="panel table-wrap">
       <table>
         <thead>
-          <tr><th>Nombre</th><th>Usuario</th><th>Documento</th><th>Contacto</th><th>Registro</th><th>Último ingreso</th><th>Pruebas</th><th>Estado</th><th>Acción</th></tr>
+          <tr><th>Nombre</th><th>Usuario</th><th>Documento</th><th>Contacto</th><th>Registro</th><th>Último ingreso</th><th>Pruebas</th><th>Rendimiento</th><th>Estado</th><th>Acciones</th></tr>
         </thead>
         <tbody>
           {% for user in users %}
@@ -21,8 +56,10 @@
               <td>{{ user.registration_date|datetime }}</td>
               <td>{{ user.last_login_at|datetime if user.last_login_at else "Nunca" }}</td>
               <td>{{ user.exam_count }}</td>
+              <td>{{ user.average_score ~ "%" if user.average_score is not none else "Sin rendimiento" }}</td>
               <td>{{ "Activo" if user.status == "active" else "Inactivo" }}</td>
               <td>
+                <a class="button secondary" href="{{ url_for('admin_user_performance', user_id=user.id) }}">Ver rendimiento</a>
                 <form method="post" action="{{ url_for('set_user_status', user_id=user.id) }}">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                   {% if user.status == "active" %}
@@ -40,6 +77,59 @@
       </table>
     </div>
   {% else %}
-    <p class="panel muted">No hay usuarios registrados.</p>
+    <p class="panel muted">No hay estudiantes que coincidan con los filtros.</p>
   {% endif %}
+  {# Solo Owner y Administradores pueden enviar este formulario protegido. #}
+  <dialog class="student-dialog" data-student-dialog aria-labelledby="student-dialog-title">
+    <div class="student-dialog-heading">
+      <div>
+        <p class="eyebrow">Nueva cuenta</p>
+        <h2 id="student-dialog-title">Crear estudiante</h2>
+      </div>
+      {# Cierra el diálogo sin enviar datos. #}
+      <button class="button secondary" type="button" data-close-student-dialog>Cerrar</button>
+    </div>
+    <p class="muted">Las cuentas de estudiantes solo pueden crearse desde este panel.</p>
+    <form method="post" action="{{ url_for('create_student') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="student-form-grid">
+        <label>Nombre de usuario
+          <input name="username" minlength="3" maxlength="40" autocomplete="username" required>
+        </label>
+        <label>Correo electrónico
+          <input type="email" name="email" autocomplete="email" required>
+        </label>
+        <label>Primer nombre
+          <input name="first_name" autocomplete="given-name" required>
+        </label>
+        <label>Segundo nombre
+          <input name="second_name" autocomplete="additional-name">
+        </label>
+        <label>Primer apellido
+          <input name="first_surname" autocomplete="family-name" required>
+        </label>
+        <label>Segundo apellido
+          <input name="second_surname">
+        </label>
+        <label>Documento de ID
+          <input name="document_id" autocomplete="off">
+        </label>
+        <label>Teléfono principal (con código de país)
+          <input name="primary_phone" type="tel" placeholder="+573001234567"
+                 pattern="\+[1-9][0-9]{7,14}" autocomplete="tel" required>
+        </label>
+        <label>Teléfono secundario (opcional)
+          <input name="secondary_phone" type="tel" placeholder="+573001234567"
+                 pattern="\+[1-9][0-9]{7,14}" autocomplete="tel">
+        </label>
+        <label>Contraseña
+          <input type="password" name="password" minlength="10" autocomplete="new-password" required>
+        </label>
+        <label>Confirmar contraseña
+          <input type="password" name="confirmation" minlength="10" autocomplete="new-password" required>
+        </label>
+      </div>
+      <button class="button" type="submit">Crear estudiante</button>
+    </form>
+  </dialog>
 {% endblock %}
